@@ -57,7 +57,7 @@ download() {
 }
 
 if [ "$os" = "darwin" ] && [ "${BRAID_CLI:-0}" != "1" ]; then
-  asset="Braid-${VERSION#v}-$os-$arch.zip"
+  asset="Braid-app-${VERSION#v}-$os-$arch.zip"
   download "$asset"
   ditto -x -k "$tmp/$asset" "$tmp/app"
   [ -d "$tmp/app/Braid.app" ] || fail "Braid.app missing from $asset"
