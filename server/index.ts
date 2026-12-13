@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { checkLocalRequest, isLoopbackOrigin, readLocalRequestHeaders } from "./services/local-guard.js";
 import { UpdateCheckService } from "./services/update-check.js";
 import { pickFolder } from "./services/folder-picker.js";
+import { TERMINAL_END_MARK, resolveTerminalCwd, runTerminalCommand } from "./services/terminal.js";
 import { getAppVersion, getWebDir } from "./runtime.js";
 import { OrchestratorDB } from "./db.js";
 import { AdapterRegistry } from "./adapters/index.js";
@@ -30,7 +31,7 @@ import {
 } from "./services/scheduler.js";
 import { ConnectorService } from "./services/connectors.js";
 import { inspectProjectGit } from "./services/git.js";
-import { readSafeLocalFile, revealSafeLocalFile } from "./services/files.js";
+import { readSafeLocalFile, resolveSafeMediaFile, revealSafeLocalFile } from "./services/files.js";
 import type { EffortLevel, HarnessId, KnowledgeOutcome, StreamEvent, TaskPurpose } from "./types.js";
 
 const VALID_HARNESSES = new Set<HarnessId>(["hermes", "agy", "claude", "codex"]);
@@ -261,6 +262,76 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const status = msg.includes("보안 정책") || msg.includes("외부") ? 403 : 404;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Workspace terminal: runs one shell command and streams its output.
+  app.post("/api/terminal/run", async (req, res) => {
+    // Stricter than the loopback guard: another local dev server (say localhost:3000,
+    // perhaps open in the Browser panel) must not be able to run shell commands.
+    const origin = req.get("origin");
+    if (origin !== undefined && origin !== `${req.protocol}://${req.get("host")}`) {
+      res.status(403).json({ error: "Rejected: terminal requests must come from Braid itself." });
+      return;
+    }
+    if (req.get("x-braid-terminal") !== "1") {
+      res.status(403).json({ error: "Rejected: missing X-Braid-Terminal header." });
+      return;
+    }
+    const command = typeof req.body?.command === "string" ? req.body.command : "";
+    if (!command.trim()) {
+      res.status(400).json({ error: "command is required" });
+      return;
+    }
+    const cwd = resolveTerminalCwd(typeof req.body?.cwd === "string" ? req.body.cwd : undefined);
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    const result = await runTerminalCommand({
+      command,
+      cwd,
+      signal: controller.signal,
+      onData: (chunk) => {
+        if (!res.writableEnded) res.write(chunk);
+      },
+    });
+    if (!res.writableEnded) {
+      res.end(`\n${TERMINAL_END_MARK}${JSON.stringify(result)}\n`);
+    }
+  });
+
+  // Raw images / PDFs for the preview panel and chat thumbnails.
+  app.get("/api/files/raw", (req, res) => {
+    try {
+      const projectId =
+        typeof req.query.projectId === "string" && req.query.projectId.trim()
+          ? req.query.projectId.trim()
+          : undefined;
+      const media = resolveSafeMediaFile(db, {
+        filePath: typeof req.query.path === "string" ? req.query.path : "",
+        projectId,
+      });
+      res.setHeader("Content-Type", media.contentType);
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      if (media.contentType === "image/svg+xml") {
+        // SVGs can carry scripts; render them inert. (Not for PDFs: it would block the viewer.)
+        res.setHeader(
+          "Content-Security-Policy",
+          "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+        );
+      }
+      fs.createReadStream(media.absPath)
+        .on("error", () => res.destroy())
+        .pipe(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const status =
+        msg.includes("보안 정책") || msg.includes("외부") || msg.includes("만 열 수") ? 403 : 404;
       res.status(status).json({ error: msg });
     }
   });

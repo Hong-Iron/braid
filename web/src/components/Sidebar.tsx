@@ -84,7 +84,7 @@ function navItemFor(tab: NavTab): NavTab {
 
 /** Minimal woven braid mark — adapts cleanly to dark and light themes via currentColor. */
 function BraidMark() {
-  return <img src="/favicon.svg" width={20} height={20} alt="" aria-hidden="true" className="shrink-0 rounded-[5px]" />;
+  return <img src="/favicon.png" width={20} height={20} alt="" aria-hidden="true" className="shrink-0 rounded-[5px]" />;
 }
 
 export function Sidebar({

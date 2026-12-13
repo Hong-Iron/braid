@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/braid-icon.svg" width="112" height="112" alt="Braid icon">
+  <img src="docs/assets/braid-icon.png" width="112" height="112" alt="Braid icon">
 </p>
 
 <h1 align="center">Braid</h1>

@@ -41,14 +41,20 @@ export function HandoffCard({ meta }: { meta: HandoffMetadata }) {
         </div>
 
         <div className="flex items-center gap-3 font-mono text-[12px] tabular-nums">
-          <span className="text-accent">
-            {formatTokens(meta.rawEstimatedTokens)} → {formatTokens(meta.compressedTokens)} tok (
-            {tr(`${formatPercent(pct)} compressed`, `${formatPercent(pct)} 압축`)})
-          </span>
+          {meta.compressor === "raw" ? (
+            <span className="text-ink-2">{formatTokens(meta.compressedTokens)} tok</span>
+          ) : (
+            <span className="text-accent">
+              {formatTokens(meta.rawEstimatedTokens)} → {formatTokens(meta.compressedTokens)} tok (
+              {tr(`${formatPercent(pct)} compressed`, `${formatPercent(pct)} 압축`)})
+            </span>
+          )}
           <span className="text-ink-3">
             {meta.compressor === "hermes-local"
               ? tr("Hermes local compression", "Hermes 로컬 압축")
-              : tr("Structured compression", "구조화 압축")}
+              : meta.compressor === "raw"
+                ? tr("Previous stage output, uncompressed", "이전 단계 결과 원문 전달")
+                : tr("Structured compression", "구조화 압축")}
           </span>
         </div>
       </button>
