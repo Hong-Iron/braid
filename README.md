@@ -8,6 +8,7 @@
   <a href="https://github.com/Hong-Iron/braid/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hong-Iron/braid?sort=semver"></a>
   <a href="https://github.com/Hong-Iron/braid/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Hong-Iron/braid/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-3c873a">
+  <a href="https://buymeacoffee.com/hongiron"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?logo=buymeacoffee&logoColor=black"></a>
 </p>
 
 <p align="center">
