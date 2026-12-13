@@ -542,13 +542,21 @@ export async function handleRpcMessage(rawLine: string): Promise<Record<string, 
   return null;
 }
 
-// Start stdio loop only when invoked directly as CLI
-const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/"));
-if (isMain) {
+/** Runs the JSON-RPC loop over stdin/stdout. */
+export function runMcpBridgeStdio(): void {
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", async (line) => {
     if (!line.trim()) return;
     const reply = await handleRpcMessage(line);
     if (reply) send(reply);
   });
+}
+
+// Start stdio loop only when invoked directly as CLI (import.meta.url is absent in the bundled executable)
+const isMain =
+  typeof import.meta.url === "string" &&
+  !!process.argv[1] &&
+  import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/"));
+if (isMain) {
+  runMcpBridgeStdio();
 }

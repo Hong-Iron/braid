@@ -5,6 +5,8 @@ import express from "express";
 import cors from "cors";
 import { WebSocketServer, WebSocket } from "ws";
 import { checkLocalRequest, isLoopbackOrigin, readLocalRequestHeaders } from "./services/local-guard.js";
+import { UpdateCheckService } from "./services/update-check.js";
+import { getAppVersion, getWebDir } from "./runtime.js";
 import { OrchestratorDB } from "./db.js";
 import { AdapterRegistry } from "./adapters/index.js";
 import { SmartRouter } from "./services/router.js";
@@ -79,6 +81,7 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
   const graphify = new GraphifyService();
   const skillHub = new SkillHubService(db, graphify);
   const knowledge = new KnowledgeJournalService(db, adapters);
+  const updates = new UpdateCheckService();
 
   const app = express();
   // Reject DNS-rebinding hosts and cross-site callers before anything else runs:
@@ -2025,8 +2028,17 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
     res.json({ ok: db.deleteSharedMemory(req.params.id) });
   });
 
+  // ---- Update check (GitHub latest release vs running version) ----
+  app.get("/api/update", async (req, res) => {
+    if (!db.getAppSettings().checkForUpdates && req.query.refresh !== "1") {
+      res.json({ currentVersion: getAppVersion(), disabled: true });
+      return;
+    }
+    res.json(await updates.check(req.query.refresh === "1"));
+  });
+
   // ---- Serve Built Frontend (Production / Standalone mode) ----
-  const webDist = path.resolve(process.cwd(), "dist/web");
+  const webDist = getWebDir();
   if (fs.existsSync(webDist)) {
     app.use(express.static(webDist));
     app.get("/{*splat}", (req, res, next) => {
@@ -2041,23 +2053,37 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
   return { app, server, db, router, handoff, scheduler, telemetry, runner, quotas };
 }
 
-// Start HTTP server if executed directly
-const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/"));
-if (isMain) {
-  const port = Number(process.env.PORT || 4310);
+/**
+ * Starts Braid on 127.0.0.1:<port> and warms the native-log caches. Used by `npm start`
+ * and by the standalone executable.
+ */
+export function startBraidServer(port = Number(process.env.PORT || 4310)): Promise<http.Server> {
   const { server, telemetry, quotas } = createBraidServer();
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`\n🚀 Braid Orchestrator running at http://127.0.0.1:${port}`);
-    console.log(`   WebSocket stream: ws://127.0.0.1:${port}/ws\n`);
-    // Warm the native-log caches right after startup, so the first page load does not
-    // wait on a cold scan of ~/.claude and ~/.codex session logs.
-    setImmediate(() => {
-      try {
-        telemetry.getOverview(14);
-      } catch {
-        // the API recomputes on demand
-      }
-      void quotas.getSnapshot().catch(() => undefined);
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      console.log(`\n🚀 Braid ${getAppVersion()} running at http://127.0.0.1:${port}`);
+      console.log(`   WebSocket stream: ws://127.0.0.1:${port}/ws\n`);
+      // Warm the native-log caches right after startup, so the first page load does not
+      // wait on a cold scan of ~/.claude and ~/.codex session logs.
+      setImmediate(() => {
+        try {
+          telemetry.getOverview(14);
+        } catch {
+          // the API recomputes on demand
+        }
+        void quotas.getSnapshot().catch(() => undefined);
+      });
+      resolve(server);
     });
   });
+}
+
+// Start HTTP server if executed directly (import.meta.url is absent in the bundled executable)
+const isMain =
+  typeof import.meta.url === "string" &&
+  !!process.argv[1] &&
+  import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/"));
+if (isMain) {
+  void startBraidServer();
 }

@@ -57,9 +57,9 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
 - **Local-Only API Guard**
   - The server binds to `127.0.0.1` and additionally rejects non-loopback `Host` headers (DNS rebinding), foreign `Origin` headers on HTTP and WebSocket (cross-site requests from any open web page), and `Sec-Fetch-Site: cross-site` API calls (`server/services/local-guard.ts`). Local CLIs, the MCP bridge, and the Vite dev server keep working.
 - **4-Stage Trust Pyramid & Harness Verification (`npm run verify`)**
-  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 68 files with agent-remediation error messages (`0` violations).
+  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 76 files with agent-remediation error messages (`0` violations).
   2. **Feature Map & Standard CLI**: [docs/feature-map.yaml](docs/feature-map.yaml) + [FEATURE_MAP.md](FEATURE_MAP.md) (`73/73` verified paths) + `scripts/braid-cli.ts`.
-  3. **Runtime Evidence, PBT & Adversarial Stress**: 19 core integration tests + 5 `fast-check` PBT suites + 11 adversarial fuzz/security/concurrency suites (7,500+ randomized inputs + 300-step API state-machine fuzz, `0` HTTP 500s).
+  3. **Runtime Evidence, PBT & Adversarial Stress**: 19 core integration tests + 5 `fast-check` PBT suites + 12 adversarial fuzz/security/concurrency suites (7,500+ randomized inputs + 300-step API state-machine fuzz, `0` HTTP 500s).
   4. **Formal Verification**: TLA+ spec ([docs/formal/BraidConcurrency.tla](docs/formal/BraidConcurrency.tla)) verified via bounded state-space model checker (`28` states, `48` transitions, `0` deadlocks) + mathematical invariant proofs.
 - **Calm Restraint-First UI & Bilingual Localization**
   - Built following [heydamir/unslop](https://github.com/heydamir/unslop) (CC BY 4.0) design principles: 6 neutral surface themes (`Dark`/`Light` × `Graphite`/`Warm`/`Ink`), tabular 3-digit comma numerals, and full English (`en`, default) & Korean (`ko`) switching.
@@ -83,6 +83,22 @@ npm start
 ```
 
 Open **http://127.0.0.1:4310** in your browser.
+
+### Standalone Executable
+
+Build a single `braid` executable (server + web UI, no `npm install` needed to run it):
+
+```bash
+npm run build:exe
+./release/braid-<version>-<platform>-<arch>          # opens http://127.0.0.1:4310
+./release/braid-<version>-<platform>-<arch> --help   # --port, --no-open, mcp-bridge
+```
+
+The executable keeps its data in `~/.braid/data` (override with `BRAID_DATA_DIR`). It needs a Node 25.5+ binary built with single-executable support; Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case.
+
+### Update Notifications
+
+Braid checks the latest GitHub release on launch and every 6 hours, and shows a notice when a newer version exists. Only the public release endpoint is called. Turn it off, or check manually, under **Settings › General › Updates**.
 
 For hot-reload development:
 

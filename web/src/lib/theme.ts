@@ -19,6 +19,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   defaultRenewalMinutes: 302,
   defaultActiveStart: "07:00",
   defaultActiveEnd: "23:00",
+  checkForUpdates: true,
 };
 
 export function loadCachedSettings(): AppSettings {

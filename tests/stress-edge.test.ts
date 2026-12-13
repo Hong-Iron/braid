@@ -1134,3 +1134,60 @@ test("STRESS 11: Incremental JSONL tail cache reads only appended bytes, holds p
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("STRESS 12: Update check compares semver correctly, reports newer releases, caches successes, and degrades on GitHub errors", async () => {
+  const { compareVersions, UpdateCheckService } = await import("../server/services/update-check.js");
+
+  // Ordering per semver precedence rules
+  const ordered = ["0.1.0", "0.1.1", "0.2.0-alpha", "0.2.0-alpha.1", "0.2.0-alpha.beta", "0.2.0-beta.2", "0.2.0-beta.11", "0.2.0-rc.1", "0.2.0", "1.0.0", "v1.0.1", "10.0.0"];
+  for (let i = 0; i < ordered.length - 1; i++) {
+    assert.ok(compareVersions(ordered[i], ordered[i + 1]) < 0, `${ordered[i]} < ${ordered[i + 1]}`);
+    assert.ok(compareVersions(ordered[i + 1], ordered[i]) > 0, `${ordered[i + 1]} > ${ordered[i]}`);
+  }
+  assert.equal(compareVersions("v1.2.3", "1.2.3"), 0);
+  assert.equal(compareVersions("garbage", "1.0.0"), 0);
+  fc.assert(
+    fc.property(fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), (a, b, c, d, e, f) => {
+      const x = `${a}.${b}.${c}`;
+      const y = `${d}.${e}.${f}`;
+      assert.equal(Math.sign(compareVersions(x, y)), -Math.sign(compareVersions(y, x)));
+    }),
+    { numRuns: 500 }
+  );
+
+  let calls = 0;
+  const release = (tag: string) => async () => {
+    calls++;
+    return new Response(
+      JSON.stringify({ tag_name: tag, name: `Braid ${tag}`, html_url: `https://example.test/${tag}`, published_at: "2026-12-13T00:00:00Z" }),
+      { status: 200 }
+    );
+  };
+
+  const newer = new UpdateCheckService(release("v0.2.0"), () => "0.1.1");
+  const s1 = await newer.check();
+  assert.equal(s1.updateAvailable, true);
+  assert.equal(s1.latestVersion, "0.2.0");
+  assert.equal(s1.releaseUrl, "https://example.test/v0.2.0");
+  await newer.check();
+  assert.equal(calls, 1, "a successful result is cached");
+  await newer.check(true);
+  assert.equal(calls, 2, "force bypasses the cache");
+
+  const same = new UpdateCheckService(release("v0.1.1"), () => "0.1.1");
+  assert.equal((await same.check()).updateAvailable, false);
+  const older = new UpdateCheckService(release("v0.1.0"), () => "0.1.1");
+  assert.equal((await older.check()).updateAvailable, false);
+
+  const notFound = new UpdateCheckService(async () => new Response("{}", { status: 404 }), () => "0.1.1");
+  const nf = await notFound.check();
+  assert.equal(nf.updateAvailable, false);
+  assert.match(nf.error ?? "", /No published release/);
+
+  const offline = new UpdateCheckService(async () => {
+    throw new TypeError("fetch failed");
+  }, () => "0.1.1");
+  const off = await offline.check();
+  assert.equal(off.updateAvailable, false);
+  assert.equal(off.error, "Could not reach GitHub");
+});

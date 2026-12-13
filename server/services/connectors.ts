@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { OrchestratorDB } from "../db.js";
 import { execQuick, resolveBinary } from "../adapters/base.js";
+import { getBridgeLaunch, getDataDir } from "../runtime.js";
 import type { HarnessId, McpServerEntry } from "../types.js";
 
 export interface NativeConnectorSnapshot {
@@ -21,17 +22,16 @@ export interface NativeConnectorSnapshot {
 export class ConnectorService {
   constructor(private readonly db: OrchestratorDB) {}
 
-  getBridgeScriptPath(): string {
-    return path.resolve(process.cwd(), "server/mcp-bridge.ts");
-  }
-
   getBridgeInstallCommands(): NativeConnectorSnapshot["bridgeInstallCommands"] {
-    const script = this.getBridgeScriptPath();
+    const { command, args } = getBridgeLaunch();
+    const quoted = [command, ...args].map((a) => (/[\s"]/.test(a) ? `"${a}"` : a));
+    const line = quoted.join(" ");
+    const hermesArgs = quoted.slice(1).join(" ");
     return {
-      claude: `claude mcp add braid-bridge -- npx tsx "${script}"`,
-      hermes: `hermes mcp add braid-bridge --command npx --args tsx "${script}"`,
-      agy: `agy mcp add braid-bridge -- npx tsx "${script}"`,
-      codex: `codex mcp add braid-bridge -- npx tsx "${script}"`,
+      claude: `claude mcp add braid-bridge -- ${line}`,
+      hermes: `hermes mcp add braid-bridge --command ${quoted[0]}${hermesArgs ? ` --args ${hermesArgs}` : ""}`,
+      agy: `agy mcp add braid-bridge -- ${line}`,
+      codex: `codex mcp add braid-bridge -- ${line}`,
     };
   }
 
@@ -93,7 +93,7 @@ export class ConnectorService {
       }
     }
     if (Object.keys(mcpServers).length === 0) return null;
-    const outDir = path.resolve(process.cwd(), ".data");
+    const outDir = getDataDir();
     fs.mkdirSync(outDir, { recursive: true });
     const outPath = path.join(outDir, "claude-mcp-config.json");
     fs.writeFileSync(outPath, JSON.stringify({ mcpServers }, null, 2), "utf8");

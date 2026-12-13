@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { CollapsedTopStrip, Sidebar, isSettingsTab, type NavTab } from "./components/Sidebar";
 import { SettingsShell } from "./components/SettingsTabs";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { useUpdateCheck } from "./lib/updates";
 import { ResizeHandle, useResizableSize } from "./components/ResizeHandle";
 import { FileViewerProvider } from "./components/FileViewerModal";
 import { api, useBraidStream } from "./lib/api";
@@ -75,6 +77,7 @@ export function App() {
   }, []);
 
   const { connected } = useBraidStream(handleWsEvent);
+  const update = useUpdateCheck(settings.checkForUpdates);
 
   const loadProjects = async () => {
     const list = await api<Project[]>("/api/projects");
@@ -305,6 +308,7 @@ export function App() {
       )}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+        <UpdateBanner status={update.status} />
         {sidebarCollapsed && (
           <CollapsedTopStrip
             activeTab={activeTab}
@@ -384,6 +388,9 @@ export function App() {
                 onRefreshHarnesses={() => loadHealth(true)}
                 onUpdate={handleUpdateSettings}
                 onReset={handleResetSettings}
+                updateStatus={update.status}
+                checkingUpdate={update.checking}
+                onCheckUpdate={update.checkNow}
               />
             )}
             {activeTab === "scheduler" && (
