@@ -50,7 +50,7 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
   - Design custom roles and multi-harness relay pipelines (`Scout $0 -> Plan -> Code -> Verify`) per project, switch projects directly inside the workspace, spawn child sub-sessions with inherited context, inspect deliverables/commands/diffs visually, merge child results back into parent threads (with TLA+ concurrency guards), and delete sessions cleanly with recursive cascade.
 - **Built-in Shared Skills Hub & Graphify Knowledge Graph**
   - Ships 8 shared cross-harness skills (`graphify`, `ponytail`, `caveman`, `superpowers`, `planning-with-files`, `unslop`, `security-review`, `knowledge-journal`) injected at runtime AND syncable as standard `SKILL.md` files across all 4 CLIs.
-- **Compounding 4-Step Project Knowledge Journal (`⌘9`)**
+- **Compounding 4-Step Project Knowledge Journal (`⌘6`)**
   - Automatically captures **(1) What was attempted, (2) What the problem was, (3) How it was resolved, (4) Why it worked & transferability** with full provenance (harness, model, role, timestamp) into SQLite + `.braid/KNOWLEDGE_BASE.md` + MCP tools (`braid_record_knowledge`, `braid_search_knowledge`).
 - **Safe Local File Viewer**
   - Click any file path in chat, tool outputs, deliverables, or git changes to preview with line numbers and reveal in Finder — guarded by `fs.realpathSync` boundary containment and strict secret blocking (`.env`, `.pem`, `.key`, `.git/config`).
@@ -116,7 +116,7 @@ Braid exposes a shared Stdio MCP server (`server/mcp-bridge.ts`) so `claude`, `a
 npm run mcp-bridge
 ```
 
-Or sync it to all installed CLIs in one click inside **Projects & MCP (`⌘0`)**.
+Or sync it to all installed CLIs in one click inside **Settings › Projects & MCP (`⌘,`)**.
 
 ---
 

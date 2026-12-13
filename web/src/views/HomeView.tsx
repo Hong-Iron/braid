@@ -36,6 +36,7 @@ import type {
 } from "../types";
 import type { NavTab } from "../components/Sidebar";
 import { ResizeHandle, useResizableSize } from "../components/ResizeHandle";
+import { ContributionHeatmap } from "../components/ContributionHeatmap";
 
 interface HomeViewProps {
   project?: Project;
@@ -701,85 +702,16 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
                 {tr("Loading contribution history…", "활동 잔디 데이터를 집계 중입니다…")}
               </div>
             ) : (
-              <div className="overflow-x-auto pb-1">
-                <div className="flex w-full min-w-[580px] flex-col gap-1.5 px-0.5 py-0.5">
-                  {/* Month Labels aligned to exact CSS grid week columns */}
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 shrink-0" />
-                    <div
-                      className="grid flex-1 gap-[2.5px]"
-                      style={{
-                        gridTemplateColumns: `repeat(${Math.max(1, heatmapWeeks.length)}, minmax(0, 1fr))`,
-                      }}
-                    >
-                      {monthLabels.map((m) => (
-                        <span
-                          key={`${m.weekIdx}-${m.label}`}
-                          style={{ gridColumnStart: m.weekIdx + 1, gridRowStart: 1 }}
-                          className="overflow-visible whitespace-nowrap font-mono text-[10.5px] text-ink-3"
-                        >
-                          {m.label}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Weekday Axis + Responsive 7-Row x N-Week Grid */}
-                  <div className="flex items-stretch gap-2">
-                    <div className="grid w-6 shrink-0 grid-rows-7 gap-[2.5px] font-mono text-[10px] text-ink-3">
-                      <span className="flex items-center" />
-                      <span className="flex items-center">{isEn ? "Mon" : "월"}</span>
-                      <span className="flex items-center" />
-                      <span className="flex items-center">{isEn ? "Wed" : "수"}</span>
-                      <span className="flex items-center" />
-                      <span className="flex items-center">{isEn ? "Fri" : "금"}</span>
-                      <span className="flex items-center" />
-                    </div>
-
-                    <div
-                      className="grid flex-1 gap-[2.5px]"
-                      style={{
-                        gridTemplateColumns: `repeat(${Math.max(1, heatmapWeeks.length)}, minmax(0, 1fr))`,
-                      }}
-                      onMouseLeave={() => setHoveredDay(null)}
-                      role="grid"
-                      aria-label={tr("GitHub-style contribution heatmap", "깃허브식 활동 잔디 그래프")}
-                    >
-                      {heatmapWeeks.map((week, wIdx) => (
-                        <div key={wIdx} className="grid grid-rows-7 gap-[2.5px]">
-                          {week.map((day, dIdx) => {
-                            if (!day) {
-                              return <div key={dIdx} className="aspect-square w-full max-w-[14px]" />;
-                            }
-                            const isSelected = day.date === selectedDate;
-                            const isToday = day.date === todayIso;
-                            return (
-                              <button
-                                key={day.date}
-                                type="button"
-                                onMouseEnter={() => setHoveredDay(day)}
-                                onFocus={() => setHoveredDay(day)}
-                                onClick={() => handleSelectDate(day.date, false)}
-                                aria-label={`${day.date}: ${day.count}`}
-                                title={`${day.date} · ${formatNumber(day.count)} ${tr("contributions", "활동")}`}
-                                className={`aspect-square w-full max-w-[14px] rounded-[2.5px] transition-transform duration-100 hover:scale-125 ${heatClass(
-                                  day.level
-                                )} ${
-                                  isSelected
-                                    ? "ring-1.5 ring-ink ring-offset-1 ring-offset-card"
-                                    : isToday
-                                      ? "ring-1 ring-ink-2"
-                                      : ""
-                                }`}
-                              />
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <ContributionHeatmap
+                weeks={heatmapWeeks}
+                monthLabels={monthLabels}
+                selectedDate={selectedDate}
+                todayIso={todayIso}
+                weekdayLabels={isEn ? ["Mon", "Wed", "Fri"] : ["월", "수", "금"]}
+                ariaLabel={tr("Contribution heatmap", "활동 잔디 그래프")}
+                onHover={setHoveredDay}
+                onSelect={(date) => handleSelectDate(date, false)}
+              />
             )}
 
             {/* Legend & Harness Breakdown */}

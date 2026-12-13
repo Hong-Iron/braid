@@ -13,7 +13,7 @@ import {
   Settings,
   Sliders,
 } from "lucide-react";
-import type { HarnessStatus, Project, QuotaSnapshot } from "../types";
+import type { HarnessStatus, QuotaSnapshot } from "../types";
 import { formatPercent, formatUsdFixed } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { QuotaCornerWidget } from "./QuotaCornerWidget";
@@ -34,9 +34,6 @@ export type NavTab =
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  projects: Project[];
-  selectedProjectId: string;
-  onSelectProject: (id: string) => void;
   harnesses: HarnessStatus[];
   wsConnected: boolean;
   todaySavedUsd: number;
@@ -48,25 +45,42 @@ interface SidebarProps {
   width?: number;
 }
 
-const NAV_ITEMS: Array<{
+interface NavItem {
   id: NavTab;
   en: string;
   ko: string;
-  shortcut: string;
+  shortcut?: string;
   icon: typeof MessageSquareCode;
-}> = [
+}
+
+/** Primary views shown in the sidebar, in ⌘1..⌘6 order. */
+export const NAV_ITEMS: NavItem[] = [
   { id: "home", en: "Home", ko: "홈", shortcut: "⌘1", icon: Home },
   { id: "workspace", en: "Workspace", ko: "워크스페이스", shortcut: "⌘2", icon: MessageSquareCode },
   { id: "tasks", en: "Tasks Board", ko: "테스크 보드", shortcut: "⌘3", icon: KanbanSquare },
-  { id: "scheduler", en: "Scheduler", ko: "예약 스케줄러", shortcut: "⌘4", icon: Clock },
-  { id: "telemetry", en: "Tokens & Cost", ko: "토큰 · 비용 분석", shortcut: "⌘5", icon: Activity },
-  { id: "routing", en: "Roles & Pipelines", ko: "역할 · 파이프라인", shortcut: "⌘6", icon: Sliders },
-  { id: "sessions", en: "Sessions", ko: "통합 세션 탐색", shortcut: "⌘7", icon: History },
-  { id: "skills", en: "Skills & Verify", ko: "스킬 · 그래프", shortcut: "⌘8", icon: Blocks },
-  { id: "knowledge", en: "Knowledge Journal", ko: "지식 저널", shortcut: "⌘9", icon: BookOpen },
-  { id: "projects", en: "Projects & MCP", ko: "프로젝트 · MCP", shortcut: "⌘0", icon: FolderGit2 },
+  { id: "telemetry", en: "Tokens & Cost", ko: "토큰 · 비용 분석", shortcut: "⌘4", icon: Activity },
+  { id: "routing", en: "Roles & Pipelines", ko: "역할 · 파이프라인", shortcut: "⌘5", icon: Sliders },
+  { id: "knowledge", en: "Knowledge Journal", ko: "지식 저널", shortcut: "⌘6", icon: BookOpen },
   { id: "settings", en: "Settings", ko: "설정", shortcut: "⌘,", icon: Settings },
 ];
+
+/** Views that live as tabs inside Settings. "settings" itself is the General tab. */
+export const SETTINGS_SECTIONS: NavItem[] = [
+  { id: "settings", en: "General", ko: "일반", icon: Settings },
+  { id: "scheduler", en: "Scheduler", ko: "예약 스케줄러", icon: Clock },
+  { id: "sessions", en: "Sessions", ko: "세션", icon: History },
+  { id: "skills", en: "Skills & Verify", ko: "스킬 · 검증", icon: Blocks },
+  { id: "projects", en: "Projects & MCP", ko: "프로젝트 · MCP", icon: FolderGit2 },
+];
+
+export function isSettingsTab(tab: NavTab): boolean {
+  return SETTINGS_SECTIONS.some((s) => s.id === tab);
+}
+
+/** The sidebar item that represents a tab (settings sub-tabs map to Settings). */
+function navItemFor(tab: NavTab): NavTab {
+  return isSettingsTab(tab) ? "settings" : tab;
+}
 
 /** Minimal woven braid mark — adapts cleanly to dark and light themes via currentColor. */
 function BraidMark() {
@@ -104,9 +118,6 @@ function BraidMark() {
 export function Sidebar({
   activeTab,
   onSelectTab,
-  projects,
-  selectedProjectId,
-  onSelectProject,
   wsConnected,
   todaySavedUsd,
   quota,
@@ -163,28 +174,11 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="border-b border-line px-4 py-3">
-        <label htmlFor="sidebar-project-select" className="mb-1.5 block text-[12px] text-ink-3">
-          {tr("Project", "프로젝트")}
-        </label>
-        <select
-          id="sidebar-project-select"
-          value={selectedProjectId}
-          onChange={(e) => onSelectProject(e.target.value)}
-          className="surface-input h-9 w-full px-2.5 text-[13px]"
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-2.5 space-y-0.5">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = activeTab === item.id;
+          const active = navItemFor(activeTab) === item.id;
           return (
             <button
               key={item.id}
@@ -206,7 +200,7 @@ export function Sidebar({
               <span className="flex-1 truncate text-[13.5px] font-medium">
                 {tr(item.en, item.ko)}
               </span>
-              <kbd className="keycap">{item.shortcut}</kbd>
+              {item.shortcut && <kbd className="keycap">{item.shortcut}</kbd>}
             </button>
           );
         })}
@@ -235,9 +229,6 @@ export function Sidebar({
 interface CollapsedTopStripProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  projects: Project[];
-  selectedProjectId: string;
-  onSelectProject: (id: string) => void;
   wsConnected: boolean;
   todaySavedUsd: number;
   quota: QuotaSnapshot | null;
@@ -251,9 +242,6 @@ interface CollapsedTopStripProps {
 export function CollapsedTopStrip({
   activeTab,
   onSelectTab,
-  projects,
-  selectedProjectId,
-  onSelectProject,
   wsConnected,
   todaySavedUsd,
   quota,
@@ -281,7 +269,7 @@ export function CollapsedTopStrip({
         </button>
 
         <select
-          value={activeTab}
+          value={navItemFor(activeTab)}
           onChange={(e) => onSelectTab(e.target.value as NavTab)}
           aria-label={tr("Switch view", "화면 이동")}
           className="surface-input h-7 shrink-0 px-2.5 text-[12px] font-medium"
@@ -293,20 +281,6 @@ export function CollapsedTopStrip({
           ))}
         </select>
 
-        {projects.length > 0 && (
-          <select
-            value={selectedProjectId}
-            onChange={(e) => onSelectProject(e.target.value)}
-            aria-label={tr("Project", "프로젝트")}
-            className="surface-input hidden h-7 shrink-0 max-w-[180px] px-2.5 text-[12px] sm:block"
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5 text-[11px]">

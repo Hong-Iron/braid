@@ -8,10 +8,7 @@ import { useI18n } from "../lib/i18n";
 
 interface ProjectsMcpViewProps {
   projects: Project[];
-  selectedProjectId: string;
-  onSelectProject: (id: string) => void;
   onReloadProjects: () => Promise<void>;
-  onOpenProjectStudio: (projectId: string) => void;
 }
 
 interface NativeConnectorsPayload {
@@ -28,12 +25,14 @@ interface NativeConnectorsPayload {
 
 export function ProjectsMcpView({
   projects,
-  selectedProjectId,
-  onSelectProject,
   onReloadProjects,
-  onOpenProjectStudio,
 }: ProjectsMcpViewProps) {
   const { tr } = useI18n();
+  // Which project's Git status is shown here. Local to this screen: the active project
+  // is only switched from the Workspace.
+  const [inspectedId, setInspectedId] = useState<string>("");
+  const selectedProjectId =
+    projects.find((p) => p.id === inspectedId)?.id ?? projects[0]?.id ?? "";
   const [gitSnap, setGitSnap] = useState<GitProjectSnapshot | null>(null);
   const [connectors, setConnectors] = useState<NativeConnectorsPayload | null>(null);
   const [syncLog, setSyncLog] = useState<Record<string, string>>({});
@@ -85,7 +84,7 @@ export function ProjectsMcpView({
       setProjPath("");
       setProjDesc("");
       await onReloadProjects();
-      onSelectProject(created.id);
+      setInspectedId(created.id);
     } catch (e) {
       setProjError(e instanceof Error ? e.message : String(e));
     }
@@ -168,7 +167,7 @@ export function ProjectsMcpView({
             {projects.map((p) => (
               <div
                 key={p.id}
-                onClick={() => onSelectProject(p.id)}
+                onClick={() => setInspectedId(p.id)}
                 className={`flex cursor-pointer items-center justify-between rounded-lg border px-3.5 py-2.5 text-[13px] transition-colors duration-150 ${
                   p.id === selectedProjectId
                     ? "border-line-strong bg-raised"
@@ -186,15 +185,6 @@ export function ProjectsMcpView({
                   <div className="truncate font-mono text-[11px] text-ink-3">{p.path}</div>
                 </div>
                 <div className="ml-2 flex shrink-0 items-center gap-1.5">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenProjectStudio(p.id);
-                    }}
-                    className="btn-secondary h-7 whitespace-nowrap px-2 text-[11px]"
-                  >
-                    {tr("Roles · Pipelines", "역할 · 파이프라인")}
-                  </button>
                   {projects.length > 1 && (
                     <button
                       onClick={(e) => {
