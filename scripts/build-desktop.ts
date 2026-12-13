@@ -3,7 +3,7 @@
  *
  *   npm run build:desktop
  *     -> release/desktop/Braid-darwin-arm64/Braid.app        (macOS)
- *     -> release/Braid-<version>-<platform>-<arch>.zip|.tar.gz + .sha256
+ *     -> release/Braid-app-<version>-<platform>-<arch>.zip|.tar.gz + .sha256
  *
  * The server is bundled into one CommonJS file and runs inside the app's main process;
  * the web UI ships as an extra resource. macOS builds are ad hoc signed.
@@ -60,7 +60,11 @@ async function main(): Promise<void> {
   });
   fs.writeFileSync(
     path.join(stage, "package.json"),
-    JSON.stringify({ name: "braid", productName: "Braid", version: pkg.version, main: "main.cjs" }, null, 2)
+    JSON.stringify(
+      { name: "braid", productName: "Braid", version: pkg.version, author: "Braid contributors", main: "main.cjs" },
+      null,
+      2
+    )
   );
 
   // 2. Package with the Electron runtime.
@@ -77,6 +81,7 @@ async function main(): Promise<void> {
     appVersion: pkg.version,
     appBundleId: "io.github.hong-iron.braid",
     appCategoryType: "public.app-category.developer-tools",
+    win32metadata: { CompanyName: "Braid contributors", ProductName: "Braid", FileDescription: "Braid" },
     icon: platform === "linux" ? undefined : icon,
     extraResource: [webDist],
     asar: true,
@@ -94,7 +99,8 @@ async function main(): Promise<void> {
   }
 
   // 4. Archive + checksum, as attached to GitHub releases.
-  const base = `Braid-${pkg.version}-${platform}-${arch}`;
+  // GitHub treats asset names case-insensitively, so this must differ from the CLI's "braid-…".
+  const base = `Braid-app-${pkg.version}-${platform}-${arch}`;
   const archive =
     platform === "linux" ? path.join(root, "release", `${base}.tar.gz`) : path.join(root, "release", `${base}.zip`);
   fs.rmSync(archive, { force: true });

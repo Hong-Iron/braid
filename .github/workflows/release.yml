@@ -48,4 +48,4 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          gh release upload "$TAG" release/Braid-*.zip release/Braid-*.tar.gz release/Braid-*.sha256 --clobber
+          gh release upload "$TAG" release/Braid-app-* --clobber

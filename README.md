@@ -107,11 +107,11 @@ curl -fsSL https://raw.githubusercontent.com/Hong-Iron/braid/main/install.sh | s
 open -a Braid
 ```
 
-The script downloads `Braid-<version>-darwin-arm64.zip` from the [latest release](https://github.com/Hong-Iron/braid/releases/latest), checks its SHA-256 and installs `Braid.app` into `~/Applications`. Run it again to update; Braid tells you when a new release is out.
+The script downloads `Braid-app-<version>-darwin-arm64.zip` from the [latest release](https://github.com/Hong-Iron/braid/releases/latest), checks its SHA-256 and installs `Braid.app` into `~/Applications`. Run it again to update; Braid tells you when a new release is out.
 
 > The app is ad hoc signed, not notarized. Installed with the script it opens normally. If you download the zip in a browser instead, macOS will say it can't verify the developer: right-click Braid.app › Open once, or run `xattr -dr com.apple.quarantine Braid.app`.
 
-**Windows / Linux:** download `Braid-<version>-win32-x64.zip` or `Braid-<version>-linux-x64.tar.gz` from the releases page, extract it, and run `Braid.exe` or `braid`.
+**Windows / Linux:** download `Braid-app-<version>-win32-x64.zip` or `Braid-app-<version>-linux-x64.tar.gz` from the releases page, extract it, and run `Braid.exe` or `braid`.
 
 Data lives in `~/.braid/data` (override with `BRAID_DATA_DIR`). The app also works as the stdio MCP bridge: CLIs launch it with the `mcp-bridge` argument and no window opens.
 
@@ -147,7 +147,7 @@ npm start
 
 ```bash
 npm run desktop          # run the desktop app from source
-npm run build:desktop    # -> release/desktop/…/Braid.app + Braid-<version>-<platform>-<arch>.zip
+npm run build:desktop    # -> release/desktop/…/Braid.app + Braid-app-<version>-<platform>-<arch>.zip
 npm run build:exe        # -> release/braid-<version>-<platform>-<arch> (command-line version)
 sh scripts/package-exe.sh  # -> .tar.gz + .sha256, as attached to releases
 ```
