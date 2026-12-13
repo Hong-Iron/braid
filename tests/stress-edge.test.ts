@@ -1247,3 +1247,66 @@ echo '{"event":"result","result":{"status":"SUCCESS","response":"ok","usage":{"i
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("STRESS 14: AGY turns that end empty because headless mode auto-denied a tool report why, and tool steps keep their name and input", async () => {
+  const { AgyAdapter, describeAgyStep } = await import("../server/adapters/agy.js");
+  assert.deepEqual(
+    describeAgyStep({
+      step_type: "tool",
+      tool_name: "run_command",
+      tool_info: { name: "run_command", parameters: { CommandLine: "ls -la" }, error: { message: "user denied permission" } },
+    }),
+    { name: "run_command", input: { CommandLine: "ls -la" }, error: "user denied permission" }
+  );
+  assert.equal(describeAgyStep({ step_type: "search_web" }).name, "search_web");
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-agy-deny-"));
+  fs.writeFileSync(
+    path.join(dir, "agy"),
+    `#!/bin/sh
+echo '{"event":"step_update","step_update":{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls -la"},"error":{"type":"TOOL_ERROR","message":"user denied permission to run command"}}}}'
+echo 'jetski: no output produced' 1>&2
+echo '{"event":"result","result":{"status":"SUCCESS","response":"","usage":{"input_tokens":9,"output_tokens":3},"denied_actions":[{"action":"command","display_name":"Bash"}]}}'
+`,
+    { mode: 0o755 }
+  );
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`;
+  try {
+    const events: Array<{ type: string; toolCall?: { name: string; input?: unknown; output?: string } }> = [];
+    const res = await new AgyAdapter().run({
+      prompt: "build it",
+      permissionMode: "acceptEdits",
+      cwd: dir,
+      onEvent: (e: (typeof events)[number]) => events.push(e),
+    } as Parameters<InstanceType<typeof AgyAdapter>["run"]>[0]);
+    assert.ok(res.error, "an empty, auto-denied turn is an error");
+    assert.match(res.error!, /Bash/);
+    assert.match(res.error!, /Bypass/);
+    const tool = events.find((e) => e.type === "tool_result")?.toolCall;
+    assert.equal(tool?.name, "run_command");
+    assert.deepEqual(tool?.input, { CommandLine: "ls -la" });
+    assert.match(tool?.output ?? "", /denied/);
+
+    // Same denial after a file was written: the turn stands, and the reply says why it is silent.
+    fs.writeFileSync(
+      path.join(dir, "agy"),
+      `#!/bin/sh
+echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"write_file","tool_info":{"name":"write_file","parameters":{"Path":"/x/nbody.html"}}}}'
+echo '{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}}'
+`,
+      { mode: 0o755 }
+    );
+    const partial = await new AgyAdapter().run({
+      prompt: "build it",
+      permissionMode: "acceptEdits",
+      cwd: dir,
+      onEvent: () => undefined,
+    } as Parameters<InstanceType<typeof AgyAdapter>["run"]>[0]);
+    assert.equal(partial.error, undefined);
+    assert.match(partial.text, /Bash/);
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -523,8 +523,18 @@ export function WorkspaceView({
       return;
     }
 
+    if (lastEvent.type === "system_note") {
+      void loadThreadDetail(activeThreadId);
+      return;
+    }
+
     if (lastEvent.type === "handoff" || lastEvent.type === "result" || lastEvent.type === "error") {
-      if (lastEvent.type !== "handoff") {
+      // A stage finishing mid-pipeline isn't the end of the run: keep Stop and the stage chip.
+      const midPipeline =
+        lastEvent.type === "result" &&
+        pipelineStage !== null &&
+        pipelineStage.index + 1 < pipelineStage.total;
+      if (lastEvent.type !== "handoff" && !midPipeline) {
         setIsRunning(false);
         setPipelineStage(null);
       }

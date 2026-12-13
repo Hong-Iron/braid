@@ -1553,3 +1553,107 @@ test("Role-linked pipeline stages run with the role's current settings, not the 
   // Role with no model set on a different harness must not inherit the other harness's model
   assert.equal(resolveStageSettings(stage, { ...role, model: "" }).model, "");
 });
+
+test("Pipelines on a worktree thread run every stage in one worktree outside the project, stay running between stages, and stop on cancel", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const dataDir = makeTempDir();
+  const home = makeTempDir();
+  const repo = makeTempDir();
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+  fs.writeFileSync(path.join(repo, "README.md"), "# repo\n");
+  execFileSync("git", ["add", "-A"], { cwd: repo });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init"], { cwd: repo });
+
+  const oldHome = process.env.BRAID_HOME;
+  process.env.BRAID_HOME = home;
+  const proto = AdapterRegistry.prototype as unknown as {
+    get: (id: string) => unknown;
+    isInstalled: (id: string) => Promise<boolean>;
+  };
+  const origGet = proto.get;
+  const origInstalled = proto.isInstalled;
+  const calls: Array<{ harness: string; cwd: string; prompt: string; systemAppend?: string | null }> = [];
+  proto.isInstalled = async () => true;
+  proto.get = (id: string) => ({
+    id,
+    run: async (o: { cwd: string; prompt: string; systemAppend?: string | null; signal?: AbortSignal }) => {
+      calls.push({ harness: id, cwd: o.cwd, prompt: o.prompt, systemAppend: o.systemAppend });
+      const aborted = await new Promise<boolean>((resolve) => {
+        const t = setTimeout(() => resolve(false), 120);
+        o.signal?.addEventListener("abort", () => {
+          clearTimeout(t);
+          resolve(true);
+        });
+      });
+      return {
+        text: aborted ? "" : `output of ${id}`,
+        thinking: "",
+        nativeSessionId: null,
+        model: "m",
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadTokens: 0,
+        thinkingTokens: 0,
+        costUsd: 0,
+        durationMs: 120,
+        exitCode: aborted ? 130 : 0,
+      };
+    },
+  });
+
+  const { server, scheduler, db, runner } = createBraidServer({ dataDir, startScheduler: false });
+  try {
+    const proj = db.createProject({ name: "pipe-wt", path: repo });
+    const stage = (harness: "hermes" | "claude", compressHandoff: boolean) => ({
+      id: `st_${harness}`,
+      name: harness,
+      purpose: "code" as const,
+      harness,
+      model: "m",
+      effort: "low" as const,
+      promptTemplate: "{{input}}",
+      compressHandoff,
+    });
+    const pipe = db.createPipeline({ projectId: proj.id, name: "two", stages: [stage("hermes", false), stage("claude", false)] });
+
+    // 1. Worktree created once, outside the repo, and used by both stages; running throughout.
+    const thread = db.createThread({ projectId: proj.id, useWorktree: true, permissionMode: "acceptEdits" });
+    const done = runner.sendThreadMessage({ threadId: thread.id, prompt: "build", pipelineId: pipe.id, permissionMode: "bypass" });
+    let finished = false;
+    void done.finally(() => (finished = true));
+    let sawIdle = false;
+    await new Promise((r) => setTimeout(r, 20));
+    while (!finished) {
+      if (!runner.isRunning(thread.id)) sawIdle = !finished;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await done;
+    assert.equal(sawIdle, false, "thread reported idle between stages");
+    assert.equal(runner.isRunning(thread.id), false);
+    const wt = db.getThread(thread.id)!.worktreePath!;
+    assert.ok(wt, "pipeline created the worktree");
+    assert.ok(wt.startsWith(fs.realpathSync(home)) || wt.startsWith(home), `worktree under BRAID_HOME: ${wt}`);
+    assert.ok(!path.resolve(wt).startsWith(path.resolve(repo) + path.sep), "worktree is outside the project");
+    assert.deepEqual(calls.map((c) => c.cwd), [wt, wt]);
+    assert.match(calls[1].systemAppend ?? "", /output of hermes/, "stage 2 got stage 1's output");
+    assert.equal(fs.existsSync(path.join(repo, ".braid-worktrees")), false);
+
+    // 2. Cancel during stage 1: stage 2 never starts.
+    calls.length = 0;
+    const t2 = db.createThread({ projectId: proj.id });
+    const run2 = runner.sendThreadMessage({ threadId: t2.id, prompt: "build", pipelineId: pipe.id });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(runner.cancelThread(t2.id), true);
+    await run2;
+    assert.deepEqual(calls.map((c) => c.harness), ["hermes"]);
+    assert.equal(runner.isRunning(t2.id), false);
+  } finally {
+    proto.get = origGet;
+    proto.isInstalled = origInstalled;
+    if (oldHome === undefined) delete process.env.BRAID_HOME;
+    else process.env.BRAID_HOME = oldHome;
+    scheduler.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const d of [dataDir, home, repo]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});

@@ -916,6 +916,7 @@ export interface StreamEvent {
     | "tool_result"
     | "handoff"
     | "pipeline_stage"
+    | "system_note"
     | "knowledge_recorded"
     | "usage"
     | "result"

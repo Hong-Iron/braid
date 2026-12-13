@@ -38,6 +38,34 @@ const AGY_EFFORT_LEVELS = /-(none|low|medium|high|xhigh|max)$/i;
  * `flash` runs it at low effort. Model ids that already name an effort level
  * (`gemini-4-neon-high`) and orchestrators take no `--effort`; any other id gets it.
  */
+/** Tool name, input and error text from an agy `step_update` of a tool step. */
+export function describeAgyStep(su: Record<string, unknown>): {
+  name: string;
+  input?: Record<string, unknown>;
+  error?: string;
+} {
+  const info = (su.tool_info && typeof su.tool_info === "object" ? su.tool_info : {}) as Record<
+    string,
+    unknown
+  >;
+  const name = String(su.tool_name || info.name || su.step_type || "tool");
+  const input =
+    info.parameters && typeof info.parameters === "object"
+      ? (info.parameters as Record<string, unknown>)
+      : undefined;
+  const err = info.error as Record<string, unknown> | undefined;
+  const error = err && typeof err.message === "string" ? err.message : undefined;
+  return { name, input, error };
+}
+
+/** Explains an empty agy turn whose tools were auto-denied in headless mode. */
+export function agyDeniedMessage(denied: string[], permissionMode?: string): string {
+  const what = denied.join(", ");
+  return permissionMode === "bypass"
+    ? `AGY가 권한이 필요한 작업(${what})을 거부당해 응답 없이 끝났습니다. AGY settings.json의 permissions.allow 규칙을 확인하세요.`
+    : `AGY가 헤드리스 모드에서 권한이 필요한 작업(${what})을 자동 거부당해 응답 없이 끝났습니다. 권한 모드를 Bypass로 바꾸거나 AGY settings.json의 permissions.allow에 허용 규칙을 추가한 뒤 다시 실행하세요.`;
+}
+
 export function agyModelArgs(
   model: string | undefined,
   effort: string | undefined,
@@ -277,6 +305,8 @@ export class AgyAdapter implements HarnessAdapter {
     let cacheReadTokens = 0;
     let thinkingTokens = 0;
     let errorMsg: string | undefined;
+    let deniedActions: string[] = [];
+    let completedTools = 0;
 
     let exitCode = 0;
     let stderr = "";
@@ -288,6 +318,8 @@ export class AgyAdapter implements HarnessAdapter {
       cacheReadTokens = 0;
       thinkingTokens = 0;
       errorMsg = undefined;
+      deniedActions = [];
+      completedTools = 0;
       ({ exitCode, stderr } = await spawnLineStream(
         bin,
         [...args, ...modelArgs],
@@ -359,20 +391,24 @@ export class AgyAdapter implements HarnessAdapter {
                 stepType !== "checkpoint"
               ) {
                 const id = `agy_step_${su.step_index ?? now}`;
+                const tool = describeAgyStep(su);
                 if (state === "ACTIVE" || state === "PENDING") {
                   options.onEvent({
                     type: "tool_use",
                     harness: "agy",
-                    toolCall: { id, name: stepType, status: "running" },
+                    toolCall: { id, name: tool.name, input: tool.input, status: "running" },
                     timestamp: now,
                   });
                 } else if (state === "DONE" || state === "ERROR") {
+                  if (state === "DONE") completedTools++;
                   options.onEvent({
                     type: "tool_result",
                     harness: "agy",
                     toolCall: {
                       id,
-                      name: stepType,
+                      name: tool.name,
+                      input: tool.input,
+                      output: tool.error,
                       durationMs: su.duration_seconds
                         ? Math.round(Number(su.duration_seconds) * 1000)
                         : undefined,
@@ -405,6 +441,12 @@ export class AgyAdapter implements HarnessAdapter {
                 cacheReadTokens = Number(usage.cache_read_tokens ?? 0);
                 thinkingTokens = Number(usage.thinking_tokens ?? 0);
               }
+              if (Array.isArray(res.denied_actions)) {
+                for (const d of res.denied_actions as Array<Record<string, unknown>>) {
+                  const label = String(d?.display_name ?? d?.action ?? "").trim();
+                  if (label && !deniedActions.includes(label)) deniedActions.push(label);
+                }
+              }
               if (typeof res.error === "string" && res.error) {
                 errorMsg = res.error;
               } else if (res.status && res.status !== "SUCCESS") {
@@ -427,6 +469,14 @@ export class AgyAdapter implements HarnessAdapter {
     }
 
     const durationMs = Date.now() - startedAt;
+    // Headless agy auto-denies tools it would have to ask about, and then can end the turn
+    // with no reply while still reporting SUCCESS. Say why instead of an empty "done".
+    // If other tools did their work (files written), keep the turn and explain the silence.
+    if (!text.trim() && !errorMsg && deniedActions.length > 0) {
+      const why = agyDeniedMessage(deniedActions, options.permissionMode);
+      if (completedTools > 0) text = `_(AGY가 작업 후 응답 없이 끝났습니다)_\n\n${why}`;
+      else errorMsg = why;
+    }
     if (exitCode !== 0 && !errorMsg) {
       errorMsg = stderr.trim() || `agy exited with code ${exitCode}`;
     }
