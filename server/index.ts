@@ -2038,16 +2038,26 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
     });
   }
 
-  return { app, server, db, router, handoff, scheduler, telemetry, runner };
+  return { app, server, db, router, handoff, scheduler, telemetry, runner, quotas };
 }
 
 // Start HTTP server if executed directly
 const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/"));
 if (isMain) {
   const port = Number(process.env.PORT || 4310);
-  const { server } = createBraidServer();
+  const { server, telemetry, quotas } = createBraidServer();
   server.listen(port, "127.0.0.1", () => {
     console.log(`\n🚀 Braid Orchestrator running at http://127.0.0.1:${port}`);
     console.log(`   WebSocket stream: ws://127.0.0.1:${port}/ws\n`);
+    // Warm the native-log caches right after startup, so the first page load does not
+    // wait on a cold scan of ~/.claude and ~/.codex session logs.
+    setImmediate(() => {
+      try {
+        telemetry.getOverview(14);
+      } catch {
+        // the API recomputes on demand
+      }
+      void quotas.getSnapshot().catch(() => undefined);
+    });
   });
 }

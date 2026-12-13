@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { FileResultCache, JsonlTailCache } from "./file-scan-cache.js";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -56,7 +57,60 @@ export function formatResetCountdown(resetIso: string | null, nowMs = Date.now()
   return `${mins}분 후`;
 }
 
-function scanClaudeRollingWindows(nowMs: number): WindowAccum {
+interface ClaudeUsageTurn {
+  msgId: string;
+  ts: number;
+  model: string;
+  inTok: number;
+  outTok: number;
+  ccTok: number;
+  crTok: number;
+}
+
+function parseClaudeUsageLine(line: string, filePath: string): ClaudeUsageTurn | null {
+  if (!line.includes('"usage"')) return null;
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const tsStr = typeof obj.timestamp === "string" ? obj.timestamp : null;
+  if (!tsStr) return null;
+  const ts = Date.parse(tsStr);
+  if (Number.isNaN(ts)) return null;
+
+  const msg = (obj.message && typeof obj.message === "object"
+    ? obj.message
+    : null) as Record<string, unknown> | null;
+  const usage = (msg?.usage && typeof msg.usage === "object"
+    ? msg.usage
+    : null) as Record<string, unknown> | null;
+  if (!usage) return null;
+
+  const model = typeof msg?.model === "string" ? msg.model : "sonnet";
+  if (model === "<synthetic>") return null;
+
+  const msgId =
+    (typeof msg?.id === "string" && msg.id) ||
+    (typeof obj.requestId === "string" && obj.requestId) ||
+    `${filePath}:${ts}`;
+
+  return {
+    msgId,
+    ts,
+    model,
+    inTok: Number(usage.input_tokens ?? 0),
+    outTok: Number(usage.output_tokens ?? 0),
+    ccTok: Number(usage.cache_creation_input_tokens ?? 0),
+    crTok: Number(usage.cache_read_input_tokens ?? 0),
+  };
+}
+
+// Module-level so the incremental offsets survive across snapshots.
+const claudeUsageCache = new JsonlTailCache<ClaudeUsageTurn>(parseClaudeUsageLine);
+
+async function scanClaudeRollingWindows(nowMs: number): Promise<WindowAccum> {
   const acc = emptyAccum();
   const baseDir = path.join(os.homedir(), ".claude", "projects");
   if (!fs.existsSync(baseDir)) return acc;
@@ -64,7 +118,7 @@ function scanClaudeRollingWindows(nowMs: number): WindowAccum {
   const cut5h = nowMs - FIVE_HOURS_MS;
   const cut7d = nowMs - SEVEN_DAYS_MS;
 
-  const candidateFiles: string[] = [];
+  const candidates: Array<{ file: string; stat: fs.Stats }> = [];
   const collectJsonls = (dir: string) => {
     let entries: fs.Dirent[];
     try {
@@ -76,8 +130,9 @@ function scanClaudeRollingWindows(nowMs: number): WindowAccum {
       const full = path.join(dir, ent.name);
       if (ent.isFile() && ent.name.endsWith(".jsonl")) {
         try {
-          if (fs.statSync(full).mtimeMs >= cut7d) {
-            candidateFiles.push(full);
+          const stat = fs.statSync(full);
+          if (stat.mtimeMs >= cut7d) {
+            candidates.push({ file: full, stat });
           }
         } catch {
           // ignore
@@ -100,58 +155,17 @@ function scanClaudeRollingWindows(nowMs: number): WindowAccum {
   } catch {
     return acc;
   }
+  claudeUsageCache.retainOnly(new Set(candidates.map((c) => c.file)));
 
   // Deduplicate streamed assistant usage snapshots by message.id || requestId
-  const turns = new Map<
-    string,
-    { ts: number; model: string; inTok: number; outTok: number; ccTok: number; crTok: number }
-  >();
-
-  for (const filePath of candidateFiles) {
-    let raw: string;
-    try {
-      raw = fs.readFileSync(filePath, "utf8");
-    } catch {
-      continue;
-    }
-    const lines = raw.split("\n");
-    for (const line of lines) {
-      if (!line || !line.includes('"usage"')) continue;
-      let obj: Record<string, unknown>;
-      try {
-        obj = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      const tsStr = typeof obj.timestamp === "string" ? obj.timestamp : null;
-      if (!tsStr) continue;
-      const ts = Date.parse(tsStr);
-      if (Number.isNaN(ts) || ts < cut7d) continue;
-
-      const msg = (obj.message && typeof obj.message === "object"
-        ? obj.message
-        : null) as Record<string, unknown> | null;
-      const usage = (msg?.usage && typeof msg.usage === "object"
-        ? msg.usage
-        : null) as Record<string, unknown> | null;
-      if (!usage) continue;
-
-      const model = typeof msg?.model === "string" ? msg.model : "sonnet";
-      if (model === "<synthetic>") continue;
-
-      const msgId =
-        (typeof msg?.id === "string" && msg.id) ||
-        (typeof obj.requestId === "string" && obj.requestId) ||
-        `${filePath}:${ts}`;
-
-      const inTok = Number(usage.input_tokens ?? 0);
-      const outTok = Number(usage.output_tokens ?? 0);
-      const ccTok = Number(usage.cache_creation_input_tokens ?? 0);
-      const crTok = Number(usage.cache_read_input_tokens ?? 0);
-
-      const prev = turns.get(msgId);
-      if (!prev || outTok >= prev.outTok) {
-        turns.set(msgId, { ts, model, inTok, outTok, ccTok, crTok });
+  const turns = new Map<string, ClaudeUsageTurn>();
+  for (const { file, stat } of candidates) {
+    const items = await claudeUsageCache.read(file, stat);
+    for (const t of items) {
+      if (t.ts < cut7d) continue;
+      const prev = turns.get(t.msgId);
+      if (!prev || t.outTok >= prev.outTok) {
+        turns.set(t.msgId, t);
       }
     }
   }
@@ -229,6 +243,8 @@ function scanHermesRollingWindows(nowMs: number): WindowAccum {
   return acc;
 }
 
+const codexFileCache = new FileResultCache<{ fileIn: number; fileOut: number; fileCache: number }>();
+
 function scanCodexRollingWindows(nowMs: number): WindowAccum {
   const acc = emptyAccum();
   const baseDir = path.join(os.homedir(), ".codex", "sessions");
@@ -252,30 +268,33 @@ function scanCodexRollingWindows(nowMs: number): WindowAccum {
         try {
           const stat = fs.statSync(full);
           if (stat.mtimeMs < cut7d) continue;
-          const raw = fs.readFileSync(full, "utf8");
-          let fileIn = 0;
-          let fileOut = 0;
-          let fileCache = 0;
-          for (const line of raw.split("\n")) {
-            if (!line || !line.includes("token")) continue;
-            try {
-              const obj = JSON.parse(line) as Record<string, unknown>;
-              const u = (obj.usage ?? (obj.payload as Record<string, unknown> | undefined)?.info) as
-                | Record<string, unknown>
-                | undefined;
-              if (!u) continue;
-              const i = Number(u.input_tokens ?? 0);
-              const o = Number(u.output_tokens ?? 0);
-              const c = Number(u.cached_input_tokens ?? 0);
-              if (i + o > fileIn + fileOut) {
-                fileIn = i;
-                fileOut = o;
-                fileCache = c;
+          const { fileIn, fileOut, fileCache } = codexFileCache.get(full, stat, () => {
+            const raw = fs.readFileSync(full, "utf8");
+            let fileIn = 0;
+            let fileOut = 0;
+            let fileCache = 0;
+            for (const line of raw.split("\n")) {
+              if (!line || !line.includes("token")) continue;
+              try {
+                const obj = JSON.parse(line) as Record<string, unknown>;
+                const u = (obj.usage ?? (obj.payload as Record<string, unknown> | undefined)?.info) as
+                  | Record<string, unknown>
+                  | undefined;
+                if (!u) continue;
+                const i = Number(u.input_tokens ?? 0);
+                const o = Number(u.output_tokens ?? 0);
+                const c = Number(u.cached_input_tokens ?? 0);
+                if (i + o > fileIn + fileOut) {
+                  fileIn = i;
+                  fileOut = o;
+                  fileCache = c;
+                }
+              } catch {
+                // ignore
               }
-            } catch {
-              // ignore
             }
-          }
+            return { fileIn, fileOut, fileCache };
+          });
           const active = Math.max(0, fileIn - fileCache) + fileOut;
           const cost = estimateCostUsd("codex", "gpt-5-codex", {
             inputTokens: fileIn,
@@ -333,22 +352,48 @@ async function fetchLiveAgyUsage(): Promise<AgyLiveGroup[]> {
 
 export class QuotaService {
   private cache: { expiresAt: number; data: QuotaSnapshot } | null = null;
+  private inflight: Promise<QuotaSnapshot> | null = null;
 
   constructor(
     private readonly db: OrchestratorDB,
     private readonly adapters: AdapterRegistry
   ) {}
 
+  /** Marks the cached snapshot stale; it is still served while a fresh one is computed. */
   invalidateCache(): void {
-    this.cache = null;
+    if (this.cache) this.cache.expiresAt = 0;
   }
 
+  /**
+   * Returns the latest snapshot. A stale snapshot is returned immediately while a refresh
+   * runs in the background (the live AGY probe alone can take seconds), so the quota HUD
+   * never sits on a loading state after the first load. Concurrent refreshes are shared.
+   */
   async getSnapshot(forceRefresh = false): Promise<QuotaSnapshot> {
     const now = Date.now();
-    if (!forceRefresh && this.cache && this.cache.expiresAt > now) {
+    if (!forceRefresh && this.cache) {
+      if (this.cache.expiresAt <= now) void this.refresh().catch(() => undefined);
       return this.cache.data;
     }
+    // A forced refresh (e.g. after quota limits change) must not reuse a computation that
+    // started before the change, so it waits for any in-flight one and then starts its own.
+    if (forceRefresh && this.inflight) {
+      return this.inflight.catch(() => undefined).then(() => this.refresh());
+    }
+    return this.refresh();
+  }
 
+  private refresh(): Promise<QuotaSnapshot> {
+    if (!this.inflight) {
+      this.inflight = this.computeSnapshot().finally(() => {
+        this.inflight = null;
+      });
+    }
+    return this.inflight;
+  }
+
+  private async computeSnapshot(): Promise<QuotaSnapshot> {
+    const now = Date.now();
     const limits: QuotaLimitsConfig = this.db.getQuotaLimits();
     const [agyGroups, agyInstalled, claudeInstalled, codexInstalled, hermesInstalled] =
       await Promise.all([
@@ -359,7 +404,7 @@ export class QuotaService {
         this.adapters.isInstalled("hermes"),
       ]);
 
-    const claudeWin = scanClaudeRollingWindows(now);
+    const claudeWin = await scanClaudeRollingWindows(now);
     const hermesWin = scanHermesRollingWindows(now);
     const codexWin = scanCodexRollingWindows(now);
 

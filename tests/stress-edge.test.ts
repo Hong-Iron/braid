@@ -1084,3 +1084,53 @@ test("STRESS 10: Local-only guard blocks cross-site HTTP/WebSocket callers and D
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("STRESS 11: Incremental JSONL tail cache reads only appended bytes, holds partial lines, survives truncation, and never splits UTF-8", async () => {
+  const { JsonlTailCache, FileResultCache } = await import("../server/services/file-scan-cache.js");
+  const dir = makeTempDir("braid-tail-");
+  const file = path.join(dir, "s.jsonl");
+  let parses = 0;
+  const cache = new JsonlTailCache<string>((line) => {
+    parses++;
+    const obj = JSON.parse(line) as { v: string };
+    return obj.v;
+  });
+  try {
+    fs.writeFileSync(file, `${JSON.stringify({ v: "a" })}\n${JSON.stringify({ v: "한글🙂" })}\n`);
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["a", "한글🙂"]);
+    assert.equal(parses, 2);
+
+    // Unchanged file: no re-parse
+    await cache.read(file, fs.statSync(file));
+    assert.equal(parses, 2);
+
+    // A partial trailing line is held back until it is completed
+    fs.appendFileSync(file, '{"v":"par');
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["a", "한글🙂"]);
+    fs.appendFileSync(file, 'tial"}\n');
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["a", "한글🙂", "partial"]);
+    assert.equal(parses, 3);
+
+    // Truncated / rewritten file is re-read from the start
+    fs.writeFileSync(file, `${JSON.stringify({ v: "z" })}\n`);
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["z"]);
+
+    // Large file spanning several 4 MB chunks with multi-byte characters at every boundary
+    const big = path.join(dir, "big.jsonl");
+    const lines: string[] = [];
+    for (let i = 0; i < 60_000; i++) lines.push(JSON.stringify({ v: `${i}-가나다라마바사🙂`.repeat(4) }));
+    fs.writeFileSync(big, `${lines.join("\n")}\n`);
+    const out = await cache.read(big, fs.statSync(big));
+    assert.equal(out.length, 60_000);
+    assert.equal(out[59_999], `59999-가나다라마바사🙂`.repeat(4));
+
+    const memo = new FileResultCache<number>();
+    let computes = 0;
+    const st = fs.statSync(file);
+    memo.get(file, st, () => ++computes);
+    memo.get(file, st, () => ++computes);
+    assert.equal(computes, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
