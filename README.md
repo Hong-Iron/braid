@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/Hong-Iron/braid/main/install.sh | s
 This downloads the standalone `braid` executable for your platform from the [latest release](https://github.com/Hong-Iron/braid/releases/latest), checks its SHA-256, and puts it in `~/.local/bin` (`BRAID_INSTALL_DIR` changes that, `BRAID_VERSION=v0.2.0` pins a version). It has Node built in, so nothing else is needed to run it.
 
 ```bash
-braid                 # starts the cockpit and opens http://127.0.0.1:4310
+braid                 # starts Braid and opens it in your browser
 braid --port 4400     # another port;  --no-open  skips the browser
 braid mcp-bridge      # the stdio MCP bridge that CLIs launch
 braid --version
@@ -131,8 +131,6 @@ npm install
 npm run build
 npm start
 ```
-
-Open **http://127.0.0.1:4310** in your browser.
 
 ### Build the executable yourself
 
