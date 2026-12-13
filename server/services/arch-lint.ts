@@ -34,6 +34,7 @@ const IGNORED_DIRS = new Set([
   ".git",
   "node_modules",
   "dist",
+  "release",
   "build",
   ".data",
   ".braid",
