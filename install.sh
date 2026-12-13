@@ -1,16 +1,22 @@
 #!/bin/sh
-# Installs the standalone `braid` executable from GitHub Releases.
+# Installs Braid from GitHub Releases.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Hong-Iron/braid/main/install.sh | sh
 #
+# macOS: installs the Braid desktop app to ~/Applications.
+# Linux: installs the standalone `braid` command to ~/.local/bin.
+#
 # Options (environment variables):
-#   BRAID_VERSION      release tag to install, e.g. v0.2.0 (default: latest)
-#   BRAID_INSTALL_DIR  where to put the binary (default: ~/.local/bin)
+#   BRAID_VERSION      release tag to install, e.g. v0.3.0 (default: latest)
+#   BRAID_CLI=1        on macOS, install the `braid` command instead of the app
+#   BRAID_APP_DIR      where to put Braid.app (default: ~/Applications)
+#   BRAID_INSTALL_DIR  where to put the `braid` command (default: ~/.local/bin)
 set -eu
 
 REPO="${BRAID_REPO:-Hong-Iron/braid}"
 VERSION="${BRAID_VERSION:-latest}"
 INSTALL_DIR="${BRAID_INSTALL_DIR:-$HOME/.local/bin}"
+APP_DIR="${BRAID_APP_DIR:-$HOME/Applications}"
 
 fail() { echo "braid install: $*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || fail "curl is required"
@@ -33,23 +39,41 @@ if [ "$VERSION" = "latest" ]; then
   [ -n "$VERSION" ] || fail "could not find the latest release of $REPO"
 fi
 
-asset="braid-${VERSION#v}-$os-$arch.tar.gz"
 base="https://github.com/$REPO/releases/download/$VERSION"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "Downloading $asset ($VERSION)..."
-curl -fSL --progress-bar -o "$tmp/$asset" "$base/$asset" || fail "no build for $os-$arch in $VERSION"
-curl -fsSL -o "$tmp/$asset.sha256" "$base/$asset.sha256" || fail "checksum file missing for $asset"
+download() {
+  echo "Downloading $1 ($VERSION)..."
+  curl -fSL --progress-bar -o "$tmp/$1" "$base/$1" || fail "no $1 in $VERSION"
+  curl -fsSL -o "$tmp/$1.sha256" "$base/$1.sha256" || fail "checksum file missing for $1"
+  expected=$(cut -d ' ' -f 1 "$tmp/$1.sha256")
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$tmp/$1" | cut -d ' ' -f 1)
+  else
+    actual=$(shasum -a 256 "$tmp/$1" | cut -d ' ' -f 1)
+  fi
+  [ "$expected" = "$actual" ] || fail "checksum mismatch for $1"
+}
 
-expected=$(cut -d ' ' -f 1 "$tmp/$asset.sha256")
-if command -v sha256sum >/dev/null 2>&1; then
-  actual=$(sha256sum "$tmp/$asset" | cut -d ' ' -f 1)
-else
-  actual=$(shasum -a 256 "$tmp/$asset" | cut -d ' ' -f 1)
+if [ "$os" = "darwin" ] && [ "${BRAID_CLI:-0}" != "1" ]; then
+  asset="Braid-${VERSION#v}-$os-$arch.zip"
+  download "$asset"
+  ditto -x -k "$tmp/$asset" "$tmp/app"
+  [ -d "$tmp/app/Braid.app" ] || fail "Braid.app missing from $asset"
+  mkdir -p "$APP_DIR"
+  if [ -d "$APP_DIR/Braid.app" ]; then
+    osascript -e 'quit app "Braid"' >/dev/null 2>&1 || true
+    rm -rf "$APP_DIR/Braid.app"
+  fi
+  ditto "$tmp/app/Braid.app" "$APP_DIR/Braid.app"
+  echo "Installed Braid ${VERSION#v} to $APP_DIR/Braid.app"
+  echo "Open it from Launchpad or Spotlight, or run: open -a Braid"
+  exit 0
 fi
-[ "$expected" = "$actual" ] || fail "checksum mismatch for $asset"
 
+asset="braid-${VERSION#v}-$os-$arch.tar.gz"
+download "$asset"
 tar -xzf "$tmp/$asset" -C "$tmp"
 mkdir -p "$INSTALL_DIR"
 mv -f "$tmp/braid" "$INSTALL_DIR/braid"

@@ -71,7 +71,7 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
 - **Local-Only API Guard**
   - The server binds to `127.0.0.1` and additionally rejects non-loopback `Host` headers (DNS rebinding), foreign `Origin` headers on HTTP and WebSocket (cross-site requests from any open web page), and `Sec-Fetch-Site: cross-site` API calls (`server/services/local-guard.ts`). Local CLIs, the MCP bridge, and the Vite dev server keep working.
 - **4-Stage Trust Pyramid & Harness Verification (`npm run verify`)**
-  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 78 files with agent-remediation error messages (`0` violations).
+  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 80 files with agent-remediation error messages (`0` violations).
   2. **Feature Map & Standard CLI**: [docs/feature-map.yaml](docs/feature-map.yaml) + [FEATURE_MAP.md](FEATURE_MAP.md) (`73/73` verified paths) + `scripts/braid-cli.ts`.
   3. **Runtime Evidence, PBT & Adversarial Stress**: 19 core integration tests + 5 `fast-check` PBT suites + 12 adversarial fuzz/security/concurrency suites (7,500+ randomized inputs + 300-step API state-machine fuzz, `0` HTTP 500s).
   4. **Formal Verification**: TLA+ spec ([docs/formal/BraidConcurrency.tla](docs/formal/BraidConcurrency.tla)) verified via bounded state-space model checker (`28` states, `48` transitions, `0` deadlocks) + mathematical invariant proofs.
@@ -96,26 +96,37 @@ Captured from a demo workspace with sample data.
 
 ## Install
 
-### One-line install (macOS, Linux)
+### Desktop app
+
+Braid runs as its own app window, like other desktop apps; nothing opens in a web browser.
+
+**macOS (Apple Silicon)**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hong-Iron/braid/main/install.sh | sh
+open -a Braid
 ```
 
-This downloads the standalone `braid` executable for your platform from the [latest release](https://github.com/Hong-Iron/braid/releases/latest), checks its SHA-256, and puts it in `~/.local/bin` (`BRAID_INSTALL_DIR` changes that, `BRAID_VERSION=v0.2.0` pins a version). It has Node built in, so nothing else is needed to run it.
+The script downloads `Braid-<version>-darwin-arm64.zip` from the [latest release](https://github.com/Hong-Iron/braid/releases/latest), checks its SHA-256 and installs `Braid.app` into `~/Applications`. Run it again to update; Braid tells you when a new release is out.
+
+> The app is ad hoc signed, not notarized. Installed with the script it opens normally. If you download the zip in a browser instead, macOS will say it can't verify the developer: right-click Braid.app › Open once, or run `xattr -dr com.apple.quarantine Braid.app`.
+
+**Windows / Linux:** download `Braid-<version>-win32-x64.zip` or `Braid-<version>-linux-x64.tar.gz` from the releases page, extract it, and run `Braid.exe` or `braid`.
+
+Data lives in `~/.braid/data` (override with `BRAID_DATA_DIR`). The app also works as the stdio MCP bridge: CLIs launch it with the `mcp-bridge` argument and no window opens.
+
+### Command-line version (no window)
+
+For servers or headless use, the `braid` command runs the same cockpit and serves it to your browser:
 
 ```bash
-braid                 # starts Braid and opens it in your browser
+curl -fsSL https://raw.githubusercontent.com/Hong-Iron/braid/main/install.sh | BRAID_CLI=1 sh   # macOS
+curl -fsSL https://raw.githubusercontent.com/Hong-Iron/braid/main/install.sh | sh              # Linux
+
 braid --port 4400     # another port;  --no-open  skips the browser
 braid mcp-bridge      # the stdio MCP bridge that CLIs launch
 braid --version
 ```
-
-Data lives in `~/.braid/data` (override with `BRAID_DATA_DIR`). To update, run the install command again; Braid tells you when a new release is out.
-
-**Windows:** download `braid-<version>-win32-x64.tar.gz` from the releases page, extract `braid.exe`, and run it.
-
-> **macOS note:** the binaries are ad hoc signed, not notarized. The install script avoids Gatekeeper's quarantine, but if you download the archive in a browser, macOS will refuse to open it; run `xattr -d com.apple.quarantine braid` once on the extracted file, or use the script.
 
 ### Requirements
 
@@ -132,14 +143,16 @@ npm run build
 npm start
 ```
 
-### Build the executable yourself
+### Build it yourself
 
 ```bash
-npm run build:exe        # -> release/braid-<version>-<platform>-<arch>
+npm run desktop          # run the desktop app from source
+npm run build:desktop    # -> release/desktop/…/Braid.app + Braid-<version>-<platform>-<arch>.zip
+npm run build:exe        # -> release/braid-<version>-<platform>-<arch> (command-line version)
 sh scripts/package-exe.sh  # -> .tar.gz + .sha256, as attached to releases
 ```
 
-This needs a Node 25.5+ binary built with single-executable support. Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case. Publishing a GitHub release runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and attaches the macOS (arm64), Linux (x64) and Windows (x64) executables.
+This needs a Node 25.5+ binary built with single-executable support. Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case. Publishing a GitHub release runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and attaches the desktop app and the command-line version for macOS (arm64), Linux (x64) and Windows (x64).
 
 ### Adding projects
 

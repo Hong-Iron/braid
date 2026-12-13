@@ -1,4 +1,4 @@
-name: Release executables
+name: Release builds
 
 on:
   release:
@@ -37,8 +37,15 @@ jobs:
         run: |
           bin=$(ls release/braid-* | head -n 1)
           "$bin" --version
-      - name: Package and upload
+      - name: Package and upload the CLI
         shell: bash
         run: |
           files=$(sh scripts/package-exe.sh)
           gh release upload "$TAG" $files --clobber
+      - name: Build the desktop app
+        run: npx tsx scripts/build-desktop.ts
+      - name: Upload the desktop app
+        shell: bash
+        run: |
+          shopt -s nullglob
+          gh release upload "$TAG" release/Braid-*.zip release/Braid-*.tar.gz release/Braid-*.sha256 --clobber
