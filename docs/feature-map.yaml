@@ -8,6 +8,7 @@ features:
     entryComponent: "web/src/views/HomeView.tsx"
     relatedComponents:
       - "web/src/components/Sidebar.tsx"
+      - "web/src/components/ResizeHandle.tsx"
     apiEndpoints:
       - "GET /api/home/activity"
       - "GET /api/todos"
@@ -31,6 +32,7 @@ features:
       - "web/src/components/HandoffCard.tsx"
       - "web/src/components/SessionInspectorDrawer.tsx"
       - "web/src/components/ModelSelect.tsx"
+      - "web/src/components/ResizeHandle.tsx"
     apiEndpoints:
       - "GET /api/threads"
       - "POST /api/threads"
@@ -234,6 +236,7 @@ features:
     entryComponent: "web/src/views/SettingsView.tsx"
     relatedComponents:
       - "web/src/components/Sidebar.tsx"
+      - "web/src/components/ResizeHandle.tsx"
       - "web/src/components/QuotaCornerWidget.tsx"
       - "web/src/lib/theme.ts"
       - "web/src/lib/i18n.tsx"

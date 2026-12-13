@@ -45,6 +45,7 @@ interface SidebarProps {
   onRefreshQuota: () => Promise<void>;
   onQuotaUpdated: (next: QuotaSnapshot) => void;
   onCollapse: () => void;
+  width?: number;
 }
 
 const NAV_ITEMS: Array<{
@@ -113,10 +114,14 @@ export function Sidebar({
   onRefreshQuota,
   onQuotaUpdated,
   onCollapse,
+  width = 240,
 }: SidebarProps) {
   const { lang, tr, setLanguage } = useI18n();
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r border-line bg-deep">
+    <aside
+      style={{ width: `${width}px` }}
+      className="flex h-full shrink-0 flex-col border-r border-line bg-deep"
+    >
       <div className="flex h-14 items-center justify-between border-b border-line px-3.5">
         <div className="flex items-center gap-2.5">
           <BraidMark />

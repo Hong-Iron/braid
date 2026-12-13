@@ -10,6 +10,8 @@ import {
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Send,
   Square,
@@ -51,6 +53,7 @@ import { ToolCallCard } from "../components/ToolCallCard";
 import { HandoffCard } from "../components/HandoffCard";
 import { SessionInspectorDrawer } from "../components/SessionInspectorDrawer";
 import { ModelSelect, pickDefaultModelForHarness } from "../components/ModelSelect";
+import { ResizeHandle, useResizableSize } from "../components/ResizeHandle";
 
 interface SubSessionSummary extends UnifiedThread {
   running?: boolean;
@@ -149,12 +152,49 @@ export function WorkspaceView({
       return false;
     }
   });
+  const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("braid_inspector_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [threadsWidth, setThreadsWidth, resetThreadsWidth] = useResizableSize(
+    "braid_pane_threads_w",
+    236,
+    180,
+    420
+  );
+  const [inspectorWidth, setInspectorWidth, resetInspectorWidth] = useResizableSize(
+    "braid_pane_inspector_w",
+    304,
+    240,
+    560
+  );
+  const [composerHeight, setComposerHeight, resetComposerHeight] = useResizableSize(
+    "braid_pane_composer_h",
+    64,
+    48,
+    300
+  );
 
   const toggleThreadsPane = () => {
     setThreadsPaneCollapsed((prev) => {
       const next = !prev;
       try {
         window.localStorage.setItem("braid_threads_pane_collapsed", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const toggleInspectorPane = () => {
+    setInspectorCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("braid_inspector_collapsed", next ? "1" : "0");
       } catch {
         // ignore storage errors
       }
@@ -717,7 +757,11 @@ export function WorkspaceView({
     <div className="relative flex h-full min-h-0 flex-1 overflow-hidden">
       {/* Left Thread & Sub-Session Tree */}
       {!threadsPaneCollapsed && (
-      <div className="flex w-56 xl:w-60 shrink-0 flex-col border-r border-line bg-deep">
+        <>
+          <div
+            style={{ width: `${threadsWidth}px` }}
+            className="flex shrink-0 flex-col border-r border-line bg-deep"
+          >
         {/* In-Workspace Project Switcher */}
         <div className="border-b border-line px-3 py-2.5 space-y-1.5">
           <div className="flex items-center justify-between gap-1.5">
@@ -896,7 +940,14 @@ export function WorkspaceView({
             })
           )}
         </div>
-      </div>
+          </div>
+          <ResizeHandle
+            orientation="vertical"
+            onDelta={(dx) => setThreadsWidth((w) => w + dx)}
+            onReset={resetThreadsWidth}
+            label={tr("Resize threads panel", "스레드 목록 너비 조절")}
+          />
+        </>
       )}
 
       {/* Center Conversation Column */}
@@ -1025,6 +1076,28 @@ export function WorkspaceView({
                 <GitBranch className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
                 <span className="hidden 2xl:inline">Worktree</span>
                 <span className="2xl:hidden">WT</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleInspectorPane}
+                aria-label={
+                  inspectorCollapsed
+                    ? tr("Open right inspector", "우측 인스펙터 열기")
+                    : tr("Close right inspector", "우측 인스펙터 닫기")
+                }
+                title={
+                  inspectorCollapsed
+                    ? tr("Open right inspector", "우측 인스펙터 열기")
+                    : tr("Close right inspector", "우측 인스펙터 닫기")
+                }
+                className="hidden lg:inline-flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-ink-3 transition-colors duration-150 hover:border-line-strong hover:text-ink"
+              >
+                {inspectorCollapsed ? (
+                  <PanelRightOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
+                ) : (
+                  <PanelRightClose className="h-3.5 w-3.5" strokeWidth={1.5} />
+                )}
               </button>
             </div>
           )}
@@ -1247,6 +1320,13 @@ export function WorkspaceView({
         </div>
 
         {/* Composer */}
+        <ResizeHandle
+          orientation="horizontal"
+          reverse
+          onDelta={(dy) => setComposerHeight((h) => h + dy)}
+          onReset={resetComposerHeight}
+          label={tr("Resize prompt input height", "입력창 높이 조절")}
+        />
         <div className="border-t border-line bg-deep px-5 py-3 space-y-2.5">
           {routePreview && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-card px-3 py-2 text-[12px]">
@@ -1402,7 +1482,7 @@ export function WorkspaceView({
 
           <div className="flex items-end gap-2">
             <textarea
-              rows={2}
+              style={{ height: `${composerHeight}px` }}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
@@ -1440,7 +1520,20 @@ export function WorkspaceView({
       </div>
 
       {/* Right Inspector: Sub-Sessions / Context / Diff / Tokens */}
-      <aside className="hidden lg:flex w-72 xl:w-80 shrink-0 flex-col border-l border-line bg-deep">
+      {!inspectorCollapsed && (
+        <>
+          <ResizeHandle
+            orientation="vertical"
+            reverse
+            onDelta={(dx) => setInspectorWidth((w) => w + dx)}
+            onReset={resetInspectorWidth}
+            label={tr("Resize right inspector", "우측 인스펙터 너비 조절")}
+            className="hidden lg:block"
+          />
+          <aside
+            style={{ width: `${inspectorWidth}px` }}
+            className="hidden lg:flex shrink-0 flex-col border-l border-line bg-deep"
+          >
         <div className="grid h-14 grid-cols-4 border-b border-line text-[12px]">
           {[
             {
@@ -1897,7 +1990,9 @@ export function WorkspaceView({
             </div>
           )}
         </div>
-      </aside>
+          </aside>
+        </>
+      )}
 
       {/* Visual Deliverable Inspector Overlay */}
       {inspectTarget && (
@@ -1906,12 +2001,11 @@ export function WorkspaceView({
           onClick={() => setInspectTarget(null)}
         >
           <div
-            className="flex h-full w-full max-w-[680px] shadow-2xl"
+            className="flex h-full max-w-[92vw] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <SessionInspectorDrawer
               target={inspectTarget}
-              className="w-full"
               onClose={() => setInspectTarget(null)}
               onSelectTarget={(source, id) => setInspectTarget({ source, id })}
               onResumeOrImport={(summary) => {

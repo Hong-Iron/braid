@@ -35,6 +35,7 @@ import type {
   TodoPriority,
 } from "../types";
 import type { NavTab } from "../components/Sidebar";
+import { ResizeHandle, useResizableSize } from "../components/ResizeHandle";
 
 interface HomeViewProps {
   project?: Project;
@@ -157,6 +158,14 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
   const [editNotes, setEditNotes] = useState("");
   const [editDueDate, setEditDueDate] = useState("");
   const [editPriority, setEditPriority] = useState<TodoPriority>("medium");
+
+  // Resizable Calendar <-> TODO split width on desktop
+  const [calendarWidth, setCalendarWidth, resetCalendarWidth] = useResizableSize(
+    "braid_pane_home_cal_w",
+    430,
+    310,
+    680
+  );
 
   const projectNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -795,10 +804,13 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
             </div>
           </section>
 
-          {/* Bottom Split: Monthly Calendar (Left) + Persistent TODO Manager (Right) */}
-          <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* Bottom Split: Monthly Calendar (Left) + Resizable Divider + Persistent TODO Manager (Right) */}
+          <section className="flex flex-col gap-5 lg:flex-row lg:items-stretch lg:gap-0">
             {/* Monthly Calendar */}
-            <div className="surface-card flex flex-col p-5 lg:col-span-5">
+            <div
+              style={{ ["--cal-w" as string]: `${calendarWidth}px` }}
+              className="surface-card flex flex-col p-5 lg:w-[var(--cal-w)] lg:shrink-0"
+            >
               <div className="mb-4 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <CalendarIcon className="h-4 w-4 text-ink-3" strokeWidth={1.5} />
@@ -1006,8 +1018,17 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
             </div>
 
+            {/* Drag Handle between Calendar and TODO List */}
+            <ResizeHandle
+              orientation="vertical"
+              onDelta={(dx) => setCalendarWidth((w) => w + dx)}
+              onReset={resetCalendarWidth}
+              label={tr("Resize calendar and TODO split", "캘린더 · TODO 너비 조절")}
+              className="hidden lg:block lg:mx-1.5"
+            />
+
             {/* Persistent TODO List Manager */}
-            <div className="surface-card flex flex-col p-5 lg:col-span-7">
+            <div className="surface-card flex min-w-0 flex-1 flex-col p-5">
               <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h2 className="text-[14.5px] font-semibold text-ink">

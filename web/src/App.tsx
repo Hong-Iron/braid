@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CollapsedTopStrip, Sidebar, type NavTab } from "./components/Sidebar";
+import { ResizeHandle, useResizableSize } from "./components/ResizeHandle";
 import { FileViewerProvider } from "./components/FileViewerModal";
 import { HomeView } from "./views/HomeView";
 import { WorkspaceView } from "./views/WorkspaceView";
@@ -49,6 +50,12 @@ export function App() {
       return false;
     }
   });
+  const [sidebarWidth, setSidebarWidth, resetSidebarWidth] = useResizableSize(
+    "braid_pane_sidebar_w",
+    240,
+    188,
+    380
+  );
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -286,21 +293,30 @@ export function App() {
           className="flex h-screen w-screen overflow-hidden bg-canvas text-ink"
         >
       {!sidebarCollapsed && (
-        <Sidebar
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          projects={projects}
-          selectedProjectId={selectedProject?.id ?? ""}
-          onSelectProject={setSelectedProjectId}
-          harnesses={harnesses}
-          wsConnected={connected}
-          todaySavedUsd={todaySavedUsd}
-          quota={quota}
-          quotaLoading={quotaLoading}
-          onRefreshQuota={() => loadQuota(true)}
-          onQuotaUpdated={setQuota}
-          onCollapse={toggleSidebar}
-        />
+        <>
+          <Sidebar
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            projects={projects}
+            selectedProjectId={selectedProject?.id ?? ""}
+            onSelectProject={setSelectedProjectId}
+            harnesses={harnesses}
+            wsConnected={connected}
+            todaySavedUsd={todaySavedUsd}
+            quota={quota}
+            quotaLoading={quotaLoading}
+            onRefreshQuota={() => loadQuota(true)}
+            onQuotaUpdated={setQuota}
+            onCollapse={toggleSidebar}
+            width={sidebarWidth}
+          />
+          <ResizeHandle
+            orientation="vertical"
+            onDelta={(dx) => setSidebarWidth((w) => w + dx)}
+            onReset={resetSidebarWidth}
+            label="Resize left sidebar"
+          />
+        </>
       )}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">

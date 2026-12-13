@@ -21,6 +21,7 @@ import type { FilePreviewResponse } from "../types";
 import { api } from "../lib/api";
 import { formatNumber, formatRelativeTime } from "../lib/format";
 import { useI18n } from "../lib/i18n";
+import { CornerResizeHandle, useResizableSize } from "./ResizeHandle";
 import { MarkdownView } from "./MarkdownView";
 import {
   FileViewerContext,
@@ -52,6 +53,18 @@ export function FileViewerProvider({
   const [findQuery, setFindQuery] = useState("");
   const [copiedMode, setCopiedMode] = useState<"path" | "content" | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const [modalWidth, setModalWidth, resetModalWidth] = useResizableSize(
+    "braid_modal_file_w",
+    1024,
+    520,
+    1560
+  );
+  const [modalHeight, setModalHeight, resetModalHeight] = useResizableSize(
+    "braid_modal_file_h",
+    720,
+    360,
+    1020
+  );
   const targetLineRef = useRef<HTMLTableRowElement | null>(null);
   const { tr } = useI18n();
 
@@ -185,8 +198,20 @@ export function FileViewerProvider({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="surface-card flex h-[86vh] w-full max-w-5xl flex-col overflow-hidden shadow-xl"
+            style={{ width: `${modalWidth}px`, height: `${modalHeight}px` }}
+            className="surface-card relative flex max-h-[94vh] max-w-[96vw] flex-col overflow-hidden shadow-xl"
           >
+            <CornerResizeHandle
+              onDelta={(dx, dy) => {
+                setModalWidth((w) => w + dx * 2);
+                setModalHeight((h) => h + dy * 2);
+              }}
+              onReset={() => {
+                resetModalWidth();
+                resetModalHeight();
+              }}
+              label={tr("Resize file viewer window", "파일 뷰어 창 크기 조절")}
+            />
             {/* Modal Header */}
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line bg-deep px-5 py-3.5">
               <div className="min-w-0 flex-1 space-y-1">

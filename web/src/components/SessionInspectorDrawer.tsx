@@ -16,6 +16,7 @@ import {
 import type { HarnessId, NativeSessionSummary, SessionInspection } from "../types";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { ResizeHandle, useResizableSize } from "./ResizeHandle";
 import {
   formatNumber,
   formatRelativeTime,
@@ -64,6 +65,12 @@ export function SessionInspectorDrawer({
   const [copiedFinal, setCopiedFinal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [drawerWidth, setDrawerWidth, resetDrawerWidth] = useResizableSize(
+    "braid_pane_session_drawer_w",
+    520,
+    360,
+    1100
+  );
   const { openFile } = useFileViewer();
 
   useEffect(() => {
@@ -112,10 +119,19 @@ export function SessionInspectorDrawer({
 
   return (
     <div
-      className={`flex h-full shrink-0 flex-col border-l border-line bg-deep ${
-        className || "w-[460px] xl:w-[540px] 2xl:w-[620px] max-w-[56%]"
-      }`}
+      style={className ? undefined : { width: `${drawerWidth}px` }}
+      className={`relative flex h-full max-w-[90vw] shrink-0 flex-col border-l border-line bg-deep ${className ?? ""}`}
     >
+      {!className && (
+        <ResizeHandle
+          orientation="vertical"
+          reverse
+          onDelta={(dx) => setDrawerWidth((w) => w + dx)}
+          onReset={resetDrawerWidth}
+          label={tr("Resize session inspector", "세션 인스펙터 너비 조절")}
+          className="absolute inset-y-0 left-0"
+        />
+      )}
       {/* Header */}
       <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
         <div className="min-w-0 flex-1 space-y-1">
