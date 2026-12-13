@@ -1,0 +1,231 @@
+version: 1
+app: Braid
+description: "Token-saving 4-harness (Hermes, AGY, Claude, Codex) orchestration cockpit"
+features:
+  - id: workspace
+    name: "통합 워크스페이스 & 병렬 서브 세션"
+    shortcut: "Cmd+1"
+    entryComponent: "web/src/views/WorkspaceView.tsx"
+    relatedComponents:
+      - "web/src/components/MarkdownView.tsx"
+      - "web/src/components/ToolCallCard.tsx"
+      - "web/src/components/HandoffCard.tsx"
+      - "web/src/components/SessionInspectorDrawer.tsx"
+      - "web/src/components/ModelSelect.tsx"
+    apiEndpoints:
+      - "GET /api/threads"
+      - "POST /api/threads"
+      - "GET /api/threads/:id"
+      - "POST /api/threads/:id/messages"
+      - "POST /api/threads/:id/handoff"
+      - "POST /api/threads/:id/subsessions"
+      - "POST /api/threads/:id/merge"
+      - "POST /api/threads/:id/cancel"
+    coreServices:
+      - "server/services/runner.ts"
+      - "server/services/handoff.ts"
+      - "server/services/router.ts"
+      - "server/services/git.ts"
+    keyStates:
+      - "idle -> running -> idle | error"
+      - "parent -> spawn subsession -> merge -> parent handoff"
+
+  - id: tasks
+    name: "테스크 보드 (Mission Control Kanban)"
+    shortcut: "Cmd+2"
+    entryComponent: "web/src/views/TasksView.tsx"
+    relatedComponents: []
+    apiEndpoints:
+      - "GET /api/tasks"
+      - "POST /api/tasks"
+      - "PATCH /api/tasks/:id"
+      - "POST /api/tasks/:id/run"
+      - "DELETE /api/tasks/:id"
+    coreServices:
+      - "server/services/runner.ts"
+      - "server/db.ts"
+    keyStates:
+      - "backlog -> running -> review -> done | failed"
+
+  - id: scheduler
+    name: "예약 스케줄러 & 5시간 롤링 윈도우 리뉴얼"
+    shortcut: "Cmd+3"
+    entryComponent: "web/src/views/SchedulerView.tsx"
+    relatedComponents:
+      - "web/src/components/ModelSelect.tsx"
+    apiEndpoints:
+      - "GET /api/schedules"
+      - "POST /api/schedules"
+      - "POST /api/schedules/presets/five-hour"
+      - "PATCH /api/schedules/:id"
+      - "POST /api/schedules/:id/run"
+      - "GET /api/schedules/logs"
+      - "GET /api/schedules/targets"
+    coreServices:
+      - "server/services/scheduler.ts"
+      - "server/services/runner.ts"
+    keyStates:
+      - "enabled -> due -> running -> rescheduled(now + intervalMinutes, activeWindow)"
+
+  - id: telemetry
+    name: "토큰 · 비용 분석 & 일일 예산 가드"
+    shortcut: "Cmd+4"
+    entryComponent: "web/src/views/TelemetryView.tsx"
+    relatedComponents:
+      - "web/src/lib/format.ts"
+    apiEndpoints:
+      - "GET /api/telemetry/overview"
+      - "GET /api/runs"
+      - "GET /api/budgets"
+      - "PUT /api/budgets/:scope"
+    coreServices:
+      - "server/services/telemetry.ts"
+      - "server/services/router.ts"
+    keyStates:
+      - "scan 4 native stores -> deduplicate message.id -> compute savings vs Claude Sonnet"
+
+  - id: roles-pipelines
+    name: "프로젝트별 역할 · 파이프라인 · 실시간 모델 설계"
+    shortcut: "Cmd+5"
+    entryComponent: "web/src/views/RoutingView.tsx"
+    relatedComponents:
+      - "web/src/components/ProjectRolesEditor.tsx"
+      - "web/src/components/PipelineBuilder.tsx"
+      - "web/src/components/RoutingMatrixCard.tsx"
+      - "web/src/components/ModelSelect.tsx"
+    apiEndpoints:
+      - "GET /api/projects/:id/roles"
+      - "POST /api/projects/:id/roles"
+      - "PUT /api/projects/:id/roles/:roleId"
+      - "DELETE /api/projects/:id/roles/:roleId"
+      - "GET /api/pipelines"
+      - "POST /api/pipelines"
+      - "PUT /api/pipelines/:id"
+      - "POST /api/pipelines/:id/duplicate"
+      - "GET /api/routing/rules"
+      - "POST /api/routing/preview"
+    coreServices:
+      - "server/services/router.ts"
+      - "server/adapters/hermes.ts"
+      - "server/adapters/agy.ts"
+      - "server/adapters/claude.ts"
+      - "server/adapters/codex.ts"
+    keyStates:
+      - "project role override -> global fallback rule -> budget downgrade -> binary fallback"
+
+  - id: sessions-inspector
+    name: "통합 세션 · 서브 세션 탐색 & 결과물 인스펙터"
+    shortcut: "Cmd+6"
+    entryComponent: "web/src/views/SessionsView.tsx"
+    relatedComponents:
+      - "web/src/components/SessionInspectorDrawer.tsx"
+      - "web/src/components/MarkdownView.tsx"
+      - "web/src/components/ToolCallCard.tsx"
+    apiEndpoints:
+      - "GET /api/sessions"
+      - "GET /api/sessions/inspect"
+      - "POST /api/sessions/import"
+      - "DELETE /api/sessions"
+      - "GET /api/sessions/dismissed-count"
+      - "POST /api/sessions/restore-dismissed"
+    coreServices:
+      - "server/services/inspector.ts"
+      - "server/services/telemetry.ts"
+    keyStates:
+      - "tree main -> expand children -> inspect deliverables/turns/subsessions -> import/resume | delete"
+
+  - id: skills-graphify-verify
+    name: "공유 스킬 · Graphify 지식 그래프 · 신뢰 피라미드 검증"
+    shortcut: "Cmd+7"
+    entryComponent: "web/src/views/SkillsView.tsx"
+    relatedComponents:
+      - "web/src/components/GraphifyExplorer.tsx"
+      - "web/src/components/TrustPyramidPanel.tsx"
+    apiEndpoints:
+      - "GET /api/skills"
+      - "POST /api/skills"
+      - "PUT /api/projects/:id/skills/:skillId"
+      - "POST /api/skills/sync"
+      - "GET /api/skills/local"
+      - "POST /api/skills/import-local"
+      - "GET /api/projects/:id/graphify"
+      - "POST /api/projects/:id/graphify/build"
+      - "GET /api/projects/:id/trust-pyramid"
+      - "POST /api/projects/:id/trust-pyramid/verify"
+    coreServices:
+      - "server/services/skills.ts"
+      - "server/services/graphify.ts"
+      - "server/services/arch-lint.ts"
+      - "server/services/trust-pyramid.ts"
+      - "server/services/formal-verify.ts"
+      - "scripts/benchmark-compare.ts"
+      - "tests/stress-edge.test.ts"
+      - "docs/BENCHMARK_AND_COMPLETENESS.md"
+    keyStates:
+      - "toggle skill -> runtime prompt injection + SKILL.md disk sync -> graphify build -> trust pyramid audit"
+
+  - id: knowledge-journal
+    name: "프로젝트 지식 저널 (4단계 자동 축적 · 크로스 하네스 공유)"
+    shortcut: "Cmd+8"
+    entryComponent: "web/src/views/KnowledgeView.tsx"
+    relatedComponents:
+      - "web/src/components/ModelSelect.tsx"
+    apiEndpoints:
+      - "GET /api/knowledge"
+      - "POST /api/knowledge"
+      - "PUT /api/knowledge/:id"
+      - "DELETE /api/knowledge/:id"
+      - "POST /api/knowledge/:id/distill"
+      - "POST /api/projects/:id/knowledge/backfill"
+      - "POST /api/projects/:id/knowledge/sync"
+      - "GET /api/projects/:id/knowledge/preview-prompt"
+    coreServices:
+      - "server/services/knowledge.ts"
+      - "server/services/runner.ts"
+      - "server/mcp-bridge.ts"
+    keyStates:
+      - "turn done/error -> parse 4-part knowledge -> save SQLite + .braid/KNOWLEDGE_BASE.md -> inject into next turn"
+
+  - id: projects-mcp
+    name: "프로젝트 · Git Worktree · MCP 브리지 · 파일 뷰어"
+    shortcut: "Cmd+9"
+    entryComponent: "web/src/views/ProjectsMcpView.tsx"
+    relatedComponents:
+      - "web/src/components/FileViewerModal.tsx"
+    apiEndpoints:
+      - "GET /api/projects"
+      - "POST /api/projects"
+      - "GET /api/projects/:id/git"
+      - "GET /api/files/read"
+      - "POST /api/files/reveal"
+      - "GET /api/connectors"
+      - "POST /api/connectors/mcp"
+      - "POST /api/connectors/mcp/:id/sync"
+    coreServices:
+      - "server/services/connectors.ts"
+      - "server/services/git.ts"
+      - "server/services/files.ts"
+      - "server/mcp-bridge.ts"
+    keyStates:
+      - "register project -> inspect git/worktree -> sync MCP to 4 CLIs"
+
+  - id: settings-quota-hud
+    name: "설정 (언어 EN/KO · 6종 테마) & 상시 5h/주간 잔여 쿼터 HUD"
+    shortcut: "Cmd+0"
+    entryComponent: "web/src/views/SettingsView.tsx"
+    relatedComponents:
+      - "web/src/components/Sidebar.tsx"
+      - "web/src/components/QuotaCornerWidget.tsx"
+      - "web/src/lib/theme.ts"
+      - "web/src/lib/i18n.tsx"
+    apiEndpoints:
+      - "GET /api/settings"
+      - "PUT /api/settings"
+      - "POST /api/settings/reset"
+      - "GET /api/quotas"
+      - "PUT /api/quotas/limits"
+    coreServices:
+      - "server/services/quotas.ts"
+      - "server/db.ts"
+    keyStates:
+      - "dark/light x graphite/warm/ink -> CSS data-theme + SQLite + live 5h/weekly quota polling"

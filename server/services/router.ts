@@ -1,0 +1,391 @@
+import type { OrchestratorDB } from "../db.js";
+import type { AdapterRegistry } from "../adapters/index.js";
+import type {
+  EffortLevel,
+  HarnessId,
+  ProjectRole,
+  RoutingRule,
+  TaskPurpose,
+} from "../types.js";
+
+export interface ModelPricing {
+  inputPer1M: number;
+  outputPer1M: number;
+  cacheReadPer1M: number;
+  isLocalFree?: boolean;
+}
+
+const PRICING_TABLE: Array<{ match: RegExp; pricing: ModelPricing }> = [
+  // Local / zero-cost models on Hermes (LM Studio / Ollama / local server)
+  {
+    match: /(qwen|llama|mistral|gemma|deepseek-r1-distill|phi-|local|ollama)/i,
+    pricing: { inputPer1M: 0, outputPer1M: 0, cacheReadPer1M: 0, isLocalFree: true },
+  },
+  // Claude models
+  {
+    match: /opus/i,
+    pricing: { inputPer1M: 15.0, outputPer1M: 75.0, cacheReadPer1M: 1.5 },
+  },
+  {
+    match: /sonnet/i,
+    pricing: { inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3 },
+  },
+  {
+    match: /haiku/i,
+    pricing: { inputPer1M: 0.8, outputPer1M: 4.0, cacheReadPer1M: 0.08 },
+  },
+  // Gemini / AGY models
+  {
+    match: /(flash-lite|flash_lite)/i,
+    pricing: { inputPer1M: 0.075, outputPer1M: 0.3, cacheReadPer1M: 0.01 },
+  },
+  {
+    match: /flash/i,
+    pricing: { inputPer1M: 0.15, outputPer1M: 0.6, cacheReadPer1M: 0.02 },
+  },
+  {
+    match: /(gemini|pro|neon)/i,
+    pricing: { inputPer1M: 1.25, outputPer1M: 10.0, cacheReadPer1M: 0.125 },
+  },
+  // OpenAI / Codex models
+  {
+    match: /(codex-mini|gpt-4o-mini|o4-mini|gpt-5-mini)/i,
+    pricing: { inputPer1M: 0.25, outputPer1M: 1.0, cacheReadPer1M: 0.05 },
+  },
+  {
+    match: /(gpt-5|gpt-4|codex)/i,
+    pricing: { inputPer1M: 2.0, outputPer1M: 8.0, cacheReadPer1M: 0.2 },
+  },
+];
+
+export const CLAUDE_SONNET_BASELINE: ModelPricing = {
+  inputPer1M: 3.0,
+  outputPer1M: 15.0,
+  cacheReadPer1M: 0.3,
+};
+
+export function getModelPricing(harness: HarnessId, model: string): ModelPricing {
+  const m = (model || "").toLowerCase();
+  for (const row of PRICING_TABLE) {
+    if (row.match.test(m)) return row.pricing;
+  }
+  if (harness === "hermes") {
+    return { inputPer1M: 0, outputPer1M: 0, cacheReadPer1M: 0, isLocalFree: true };
+  }
+  if (harness === "agy") {
+    return { inputPer1M: 0.5, outputPer1M: 3.0, cacheReadPer1M: 0.05 };
+  }
+  if (harness === "codex") {
+    return { inputPer1M: 2.0, outputPer1M: 8.0, cacheReadPer1M: 0.2 };
+  }
+  return CLAUDE_SONNET_BASELINE;
+}
+
+export function estimateCostUsd(
+  harness: HarnessId,
+  model: string,
+  tokens: { inputTokens: number; outputTokens: number; cacheReadTokens?: number }
+): { actualUsd: number; baselineUsd: number; savedUsd: number } {
+  const pricing = getModelPricing(harness, model);
+  const safeTok = (v: number | undefined): number =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+
+  const safeInput = safeTok(tokens.inputTokens);
+  const safeOutput = safeTok(tokens.outputTokens);
+  const cacheRead = Math.min(safeInput, safeTok(tokens.cacheReadTokens));
+  const nonCachedInput = Math.max(0, safeInput - cacheRead);
+
+  const actualUsd =
+    (nonCachedInput / 1_000_000) * pricing.inputPer1M +
+    (cacheRead / 1_000_000) * pricing.cacheReadPer1M +
+    (safeOutput / 1_000_000) * pricing.outputPer1M;
+
+  // Baseline = what the same token volume would cost on Claude Sonnet
+  const baselineUsd =
+    (nonCachedInput / 1_000_000) * CLAUDE_SONNET_BASELINE.inputPer1M +
+    (cacheRead / 1_000_000) * CLAUDE_SONNET_BASELINE.cacheReadPer1M +
+    (safeOutput / 1_000_000) * CLAUDE_SONNET_BASELINE.outputPer1M;
+
+  const savedUsd = Math.max(0, baselineUsd - actualUsd);
+  return {
+    actualUsd: Number(actualUsd.toFixed(6)),
+    baselineUsd: Number(baselineUsd.toFixed(6)),
+    savedUsd: Number(savedUsd.toFixed(6)),
+  };
+}
+
+export function estimateTextTokens(text: string): number {
+  if (!text) return 0;
+  // Works reasonably for mixed Korean + English + code (~3.2 chars/token average)
+  return Math.max(1, Math.ceil(text.length / 3.2));
+}
+
+export function classifyPromptPurpose(prompt: string): {
+  purpose: TaskPurpose;
+  confidence: number;
+  reason: string;
+} {
+  const p = prompt.toLowerCase();
+
+  if (
+    /(찾아|검색|탐색|어디에|구조 파악|파일 구조|파일 목록|로그 분석|grep|find|list|inspect|scan|읽어)/.test(p) &&
+    !/(수정|고쳐|구현|작성|refactor|fix|implement|edit|build)/.test(p)
+  ) {
+    return {
+      purpose: "explore",
+      confidence: 0.86,
+      reason: "읽기 전용 탐색/분석 요청 → 로컬 모델(Hermes) 오프로딩 적합",
+    };
+  }
+
+  if (
+    /(요약|정리|compress|summar|번역|문서화|readme|changelog|주석|설명해)/.test(p)
+  ) {
+    return {
+      purpose: "summarize",
+      confidence: 0.88,
+      reason: "요약/문서화 요청 → 로컬 무료 모델(Hermes)로 처리해 유료 토큰 100% 절감",
+    };
+  }
+
+  if (
+    /(모니터링|정기|헬스체크|점검|cron|매일|매시간|스케줄|status check)/.test(p)
+  ) {
+    return {
+      purpose: "monitor",
+      confidence: 0.85,
+      reason: "주기적 점검 요청 → 고정비 $0 Hermes 모니터링 슬롯 배정",
+    };
+  }
+
+  if (
+    /(리뷰|검토|review|검증|테스트 돌려|check diff|audit|pr 확인)/.test(p)
+  ) {
+    return {
+      purpose: "review",
+      confidence: 0.82,
+      reason: "리뷰/검증 요청 → AGY Flash 또는 Hermes 저비용 검증 슬롯 적합",
+    };
+  }
+
+  if (
+    /(설계|계획|아키텍처|plan|design|비교|리서치|조사|strategy|로드맵)/.test(p) &&
+    !/(구현해|코드 작성|수정해)/.test(p)
+  ) {
+    return {
+      purpose: "plan",
+      confidence: 0.83,
+      reason: "설계/계획 요청 → Google Antigravity 독립 쿼터 풀(AGY Pro) 활용",
+    };
+  }
+
+  if (
+    /(버그|에러|크래시|race condition|deadlock|메모리 누수|원인 분석|deep debug|복잡한|리팩터링|아키텍처 개편)/.test(p)
+  ) {
+    return {
+      purpose: "deep-debug",
+      confidence: 0.84,
+      reason: "고난도 디버깅/대규모 리팩터링 → Claude 고정밀 추론 슬롯 배정",
+    };
+  }
+
+  return {
+    purpose: "code",
+    confidence: 0.75,
+    reason: "일반 코드 구현 요청 → 표준 구현 슬롯 배정",
+  };
+}
+
+export interface RouteDecision {
+  purpose: TaskPurpose;
+  harness: HarnessId;
+  model: string;
+  effort: EffortLevel;
+  maxBudgetUsd: number;
+  reason: string;
+  roleId?: string;
+  roleName?: string;
+  roleSystemPrompt?: string;
+  wasDowngraded: boolean;
+  wasFallback: boolean;
+  estimatedSavingsPct: number;
+}
+
+export class SmartRouter {
+  constructor(
+    private readonly db: OrchestratorDB,
+    private readonly adapters: AdapterRegistry
+  ) {}
+
+  async resolveRoute(input: {
+    prompt: string;
+    projectId?: string;
+    roleId?: string;
+    explicitPurpose?: TaskPurpose;
+    explicitHarness?: HarnessId | "auto";
+    explicitModel?: string;
+    explicitEffort?: EffortLevel;
+  }): Promise<RouteDecision> {
+    // 0. Check explicit ProjectRole or project-level role matching the classified purpose
+    let projectRole: ProjectRole | undefined;
+    if (input.roleId) {
+      projectRole = this.db.getProjectRole(input.roleId) ?? undefined;
+    }
+
+    const classified = input.explicitPurpose
+      ? { purpose: input.explicitPurpose, confidence: 1, reason: `사용자 지정 목적(${input.explicitPurpose})` }
+      : projectRole
+        ? { purpose: projectRole.purpose, confidence: 1, reason: `프로젝트 역할(${projectRole.name})` }
+        : classifyPromptPurpose(input.prompt);
+
+    if (!projectRole && input.projectId) {
+      const roles = this.db.listProjectRoles(input.projectId);
+      projectRole = roles.find((r) => r.purpose === classified.purpose);
+    }
+
+    const rules = this.db.listRoutingRules();
+    const rule: RoutingRule | undefined = rules.find((r) => r.purpose === classified.purpose);
+
+    const hasExplicitHarness = Boolean(input.explicitHarness && input.explicitHarness !== "auto");
+
+    let harness: HarnessId = hasExplicitHarness
+      ? (input.explicitHarness as HarnessId)
+      : projectRole?.harness ?? rule?.primaryHarness ?? "hermes";
+    let model =
+      input.explicitModel?.trim() ||
+      (hasExplicitHarness
+        ? projectRole && projectRole.harness === harness && projectRole.model
+          ? projectRole.model
+          : this.defaultModelForHarness(harness)
+        : projectRole?.model || rule?.primaryModel || this.defaultModelForHarness(harness));
+    let effort: EffortLevel =
+      input.explicitEffort ?? projectRole?.effort ?? rule?.effort ?? "medium";
+    const maxBudgetUsd = projectRole?.maxBudgetUsd ?? rule?.maxBudgetUsd ?? 2.0;
+    let reason = projectRole
+      ? `[프로젝트 역할: ${projectRole.name}] ${projectRole.description || `${harness}/${model} 배정`}`
+      : classified.reason;
+    let wasDowngraded = false;
+    let wasFallback = false;
+
+    // 1. Check daily budget guard (only when in auto mode or primary harness exceeds cap)
+    const todaySpend = this.getTodaySpendByHarness();
+    const policies = this.db.listBudgetPolicies();
+    const scopePolicy = policies.find((p) => p.scope === harness);
+    const globalPolicy = policies.find((p) => p.scope === "global");
+
+    if (
+      (!input.explicitHarness || input.explicitHarness === "auto") &&
+      scopePolicy?.autoDowngrade
+    ) {
+      const spent = todaySpend[harness] ?? { tokens: 0, usd: 0 };
+      const usdRatio = scopePolicy.dailyUsdLimit > 0 ? spent.usd / scopePolicy.dailyUsdLimit : 0;
+      const tokRatio = scopePolicy.dailyTokenLimit > 0 ? spent.tokens / scopePolicy.dailyTokenLimit : 0;
+      if (usdRatio >= 1 || tokRatio >= 1) {
+        harness = scopePolicy.downgradeToHarness;
+        model = scopePolicy.downgradeToModel;
+        wasDowngraded = true;
+        reason = `${scopePolicy.scope.toUpperCase()} 일일 예산 한도 도달 → 자동 다운그레이드(${harness}/${model})`;
+      }
+    }
+
+    if (
+      (!input.explicitHarness || input.explicitHarness === "auto") &&
+      globalPolicy?.autoDowngrade &&
+      !wasDowngraded
+    ) {
+      const totalUsd = Object.values(todaySpend).reduce((s, v) => s + v.usd, 0);
+      if (globalPolicy.dailyUsdLimit > 0 && totalUsd >= globalPolicy.dailyUsdLimit) {
+        harness = globalPolicy.downgradeToHarness;
+        model = globalPolicy.downgradeToModel;
+        wasDowngraded = true;
+        reason = `전체 일일 예산 한도($${globalPolicy.dailyUsdLimit}) 도달 → 로컬/저비용 모델(${harness}/${model})로 자동 전환`;
+      }
+    }
+
+    // 2. Check binary availability -> automatic fallback if uninstalled (e.g. agy CLI not installed yet)
+    const installed = await this.adapters.isInstalled(harness);
+    if (!installed) {
+      const candidates: Array<{ h: HarnessId; m: string }> = [];
+      if (projectRole && projectRole.fallbackHarness !== harness && projectRole.fallbackModel) {
+        candidates.push({ h: projectRole.fallbackHarness, m: projectRole.fallbackModel });
+      }
+      if (rule && rule.fallbackHarness !== harness) {
+        candidates.push({ h: rule.fallbackHarness, m: rule.fallbackModel });
+      }
+      candidates.push(
+        { h: "hermes", m: "qwen4-35b" },
+        { h: "claude", m: "sonnet" },
+        { h: "codex", m: "gpt-5-codex" },
+        { h: "agy", m: "pro" }
+      );
+      for (const c of candidates) {
+        if (await this.adapters.isInstalled(c.h)) {
+          const orig = harness;
+          harness = c.h;
+          model = c.m;
+          wasFallback = true;
+          reason = `${orig} CLI 미설치 → 사용 가능한 ${c.h}(${c.m})로 자동 우회 (원래 의도: ${classified.reason})`;
+          break;
+        }
+      }
+    }
+
+    const pricing = getModelPricing(harness, model);
+    const estimatedSavingsPct = pricing.isLocalFree
+      ? 100
+      : Math.max(
+          0,
+          Math.round(
+            (1 -
+              (pricing.inputPer1M + pricing.outputPer1M) /
+                (CLAUDE_SONNET_BASELINE.inputPer1M + CLAUDE_SONNET_BASELINE.outputPer1M)) *
+              100
+          )
+        );
+
+    return {
+      purpose: classified.purpose,
+      harness,
+      model,
+      effort,
+      maxBudgetUsd,
+      reason,
+      roleId: projectRole?.id,
+      roleName: projectRole?.name,
+      roleSystemPrompt: projectRole?.systemPrompt || undefined,
+      wasDowngraded,
+      wasFallback,
+      estimatedSavingsPct,
+    };
+  }
+
+  defaultModelForHarness(harness: HarnessId): string {
+    switch (harness) {
+      case "hermes":
+        return "qwen4-35b";
+      case "agy":
+        return "pro";
+      case "claude":
+        return "sonnet";
+      case "codex":
+        return "gpt-5-codex";
+    }
+  }
+
+  getTodaySpendByHarness(): Record<HarnessId, { tokens: number; usd: number }> {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const runs = this.db.listRuns(1000, startOfDay.getTime());
+    const acc: Record<HarnessId, { tokens: number; usd: number }> = {
+      hermes: { tokens: 0, usd: 0 },
+      agy: { tokens: 0, usd: 0 },
+      claude: { tokens: 0, usd: 0 },
+      codex: { tokens: 0, usd: 0 },
+    };
+    for (const r of runs) {
+      acc[r.harness].tokens += r.inputTokens + r.outputTokens;
+      acc[r.harness].usd += r.costUsd;
+    }
+    return acc;
+  }
+}

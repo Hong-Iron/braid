@@ -1,0 +1,54 @@
+{
+  "name": "braid",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hong-Iron/braid.git"
+  },
+  "description": "Token-saving 4-engine multi-agent orchestration cockpit weaving agy (Antigravity), claude (Claude Code), codex (OpenAI Codex), and hermes (Hermes Agent)",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "vite build --config web/vite.config.ts",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start": "node dist/server/index.js",
+    "mcp-bridge": "tsx server/mcp-bridge.ts",
+    "test": "tsx --test tests/core.test.ts",
+    "verify": "tsx scripts/braid-cli.ts verify",
+    "verify:arch": "tsx scripts/braid-cli.ts verify:arch",
+    "verify:feature-map": "tsx scripts/braid-cli.ts verify:feature-map",
+    "verify:pbt": "tsx --test tests/pbt.test.ts",
+    "verify:stress": "tsx --test tests/stress-edge.test.ts",
+    "verify:formal": "tsx scripts/braid-cli.ts verify:formal",
+    "benchmark": "tsx scripts/benchmark-compare.ts",
+    "cli": "tsx scripts/braid-cli.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "ws": "^8.18.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.8",
+    "@types/cors": "^2.8.18",
+    "@types/express": "^5.0.2",
+    "@types/node": "^22.15.29",
+    "@types/react": "^19.1.6",
+    "@types/react-dom": "^19.1.5",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^4.5.2",
+    "concurrently": "^9.1.2",
+    "fast-check": "^4.11.0",
+    "tailwindcss": "^4.1.8",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

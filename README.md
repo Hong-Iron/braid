@@ -1,0 +1,128 @@
+# Braid
+
+**Token-saving 4-engine multi-agent orchestration cockpit** weaving **Claude Code (`claude`)**, **Antigravity (`agy`)**, **OpenAI Codex (`codex`)**, and **Hermes Agent (`hermes`, local `$0` LLM)** in one local web workspace — preserving every native CLI capability while routing, compressing handoffs, renewing 5-hour quota windows, compounding project knowledge, and verifying every change through a 4-stage Trust Pyramid.
+
+```mermaid
+flowchart LR
+  User["Braid Cockpit (React + WS + SQLite)"] --> Router["Smart Router & Purpose Matrix"]
+  Router -->|Explore / Summarize / Monitor $0| Hermes["Hermes Agent (Local LLM)"]
+  Router -->|Plan / Review| AGY["Antigravity (agy CLI)"]
+  Router -->|Core Code / Deep Debug| Claude["Claude Code (claude CLI)"]
+  Router -->|Coding / Reasoning| Codex["OpenAI Codex (codex CLI)"]
+  Hermes & AGY & Claude & Codex <--> MCP["Braid Stdio MCP Bridge + Knowledge Journal + Graphify"]
+```
+
+---
+
+## Why Braid? (Empirical Benchmark: With vs Without Braid)
+
+Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using the reproducible benchmark suite (`npm run benchmark`). See [docs/BENCHMARK_AND_COMPLETENESS.md](docs/BENCHMARK_AND_COMPLETENESS.md) for the full methodology and 8-axis completeness rubric.
+
+| Metric | Without Braid (Single-CLI Claude) | With Braid (`v0.1.0`) | Delta |
+| --- | --- | --- | --- |
+| **Repo Exploration (64 files)** | `414,252` tok (`$1.2653`) | `4,116` tok (`$0.0000` Hermes + Graphify) | **-99.0% tokens** |
+| **Cross-Harness Handoff (16 turns)** | `10,673` raw tokens | `867` distilled tokens | **-91.9% tokens** |
+| **10-Task Engineering Workday Cost** | `$3.8066` / day | `$0.3429` / day | **-91.0% USD saved** |
+| **Claude 5h / Weekly Quota Load** | `1,146,450` tokens | `46,000` tokens | **-96.0% offloaded** |
+| **Knowledge Retrieval (100 entries)** | Cold re-debugging | `1.03 ms` lookup (`837` tok cap) | **O(1) bounded memory** |
+| **5-Hour Quota Renewal (`07:00–23:00`)** | Manual drift / mid-day blocks | `3` auto renewals/day (`$0.000168`/day) | **Zero quota drift** |
+| **8-Axis Completeness Score** | `22 / 100` | **`100 / 100`** | **+78 points** |
+
+---
+
+## Core Capabilities
+
+- **4 Native CLI Adapters (Zero Capability Loss)**
+  - `claude -p --output-format stream-json --verbose --include-partial-messages`
+  - `hermes chat --query-file - --oneshot --format stream-json`
+  - `agy -p --output-format stream-json`
+  - `codex exec --json` / `codex exec resume <thread_id> --json`
+  - Live model discovery directly from each CLI's local config (`~/.claude/settings.json`, `~/.hermes/config.yaml`, `~/.codex/config.toml`, and live `agy` catalog) with searchable dropdowns.
+- **Zero-Waste Cross-Harness Handoff (`/handoff`)**
+  - Seamlessly switch any active thread between `Hermes ↔ AGY ↔ Claude ↔ Codex` using a `$0` local Hermes semantic compressor (with deterministic fallback), cutting handoff overhead by **~92%**.
+- **Rolling 5-Hour Quota Window Renewal & Multi-Target Scheduler**
+  - Automatically fires ultra-low-token pings (`haiku` / `flash` / `codex-mini-latest`) every `N` minutes (default `302 min = 5h 2m`) strictly inside your configured active hours (e.g. `07:00–23:00`), plus cron & one-shot delivery to Harnesses, Threads, Native Sessions, Telegram/Discord/Slack (`hermes send`), and HTTP Webhooks.
+  - Always-visible sidebar HUD tracking remaining **5-hour** & **weekly** quotas across all 4 engines.
+- **Per-Project Roles, Multi-Stage Pipelines & Sub-Sessions**
+  - Design custom roles and multi-harness relay pipelines (`Scout $0 -> Plan -> Code -> Verify`) per project, switch projects directly inside the workspace, spawn child sub-sessions with inherited context, inspect deliverables/commands/diffs visually, merge child results back into parent threads (with TLA+ concurrency guards), and delete sessions cleanly with recursive cascade.
+- **Built-in Shared Skills Hub & Graphify Knowledge Graph**
+  - Ships 8 shared cross-harness skills (`graphify`, `ponytail`, `caveman`, `superpowers`, `planning-with-files`, `unslop`, `security-review`, `knowledge-journal`) injected at runtime AND syncable as standard `SKILL.md` files across all 4 CLIs.
+- **Compounding 4-Step Project Knowledge Journal (`⌘8`)**
+  - Automatically captures **(1) What was attempted, (2) What the problem was, (3) How it was resolved, (4) Why it worked & transferability** with full provenance (harness, model, role, timestamp) into SQLite + `.braid/KNOWLEDGE_BASE.md` + MCP tools (`braid_record_knowledge`, `braid_search_knowledge`).
+- **Safe Local File Viewer**
+  - Click any file path in chat, tool outputs, deliverables, or git changes to preview with line numbers and reveal in Finder — guarded by `fs.realpathSync` boundary containment and strict secret blocking (`.env`, `.pem`, `.key`, `.git/config`).
+- **4-Stage Trust Pyramid & Harness Verification (`npm run verify`)**
+  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 64 files with agent-remediation error messages (`0` violations).
+  2. **Feature Map & Standard CLI**: [docs/feature-map.yaml](docs/feature-map.yaml) + [FEATURE_MAP.md](FEATURE_MAP.md) (`66/66` verified paths) + `scripts/braid-cli.ts`.
+  3. **Runtime Evidence, PBT & Adversarial Stress**: 19 core integration tests + 5 `fast-check` PBT suites + 8 adversarial fuzz/security/concurrency suites (7,500+ randomized inputs + 300-step API state-machine fuzz, `0` HTTP 500s).
+  4. **Formal Verification**: TLA+ spec ([docs/formal/BraidConcurrency.tla](docs/formal/BraidConcurrency.tla)) verified via bounded state-space model checker (`28` states, `48` transitions, `0` deadlocks) + mathematical invariant proofs.
+- **Calm Restraint-First UI & Bilingual Localization**
+  - Built following [heydamir/unslop](https://github.com/heydamir/unslop) (CC BY 4.0) design principles: 6 neutral surface themes (`Dark`/`Light` × `Graphite`/`Warm`/`Ink`), tabular 3-digit comma numerals, and full English (`en`, default) & Korean (`ko`) switching.
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **Node.js 22+** (uses built-in `node:sqlite`)
+- One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid automatically detects installed harnesses and falls back gracefully).
+
+### Install & Run
+
+```bash
+git clone https://github.com/Hong-Iron/braid.git
+cd braid
+npm install
+npm run build
+npm start
+```
+
+Open **http://127.0.0.1:4310** in your browser.
+
+For hot-reload development:
+
+```bash
+npm run dev
+```
+
+---
+
+## Verification & Benchmarks
+
+```bash
+npm run verify              # Full 4-stage Trust Pyramid (Arch Lint + Feature Map + Core + PBT + Stress + TLA+)
+npm run verify:arch         # Stage 1: Deterministic architecture & safety linter
+npm run verify:feature-map  # Stage 2: Feature Map path-drift check
+npm run verify:pbt          # Stage 3a: fast-check property-based tests
+npm run verify:stress       # Stage 3b: 7,500+ fuzz cases, security attacks & 300-step API state-machine fuzz
+npm run verify:formal       # Stage 4: TLA+ bounded model checking & mathematical proofs
+npm test                    # Core integration test suite
+npm run benchmark           # Reproducible With-Braid vs Without-Braid comparison & completeness rubric
+```
+
+---
+
+## Cross-Agent Stdio MCP Bridge
+
+Braid exposes a shared Stdio MCP server (`server/mcp-bridge.ts`) so `claude`, `agy`, `codex`, and `hermes` can directly delegate sub-tasks, query budgets, read shared memory, and record/search the 4-step Knowledge Journal:
+
+```bash
+npm run mcp-bridge
+```
+
+Or sync it to all installed CLIs in one click inside **Projects & MCP (`⌘9`)**.
+
+---
+
+## Documentation
+
+- [FEATURE_MAP.md](FEATURE_MAP.md) — Complete feature-to-file index across UI, API, and server services
+- [docs/BENCHMARK_AND_COMPLETENESS.md](docs/BENCHMARK_AND_COMPLETENESS.md) — Empirical With-vs-Without benchmark, 19 fixed edge cases, and 8-axis completeness rubric
+- [docs/formal/BraidConcurrency.tla](docs/formal/BraidConcurrency.tla) — TLA+ formal concurrency specification
+
+---
+
+## License & Attribution
+
+- Licensed under the [MIT License](LICENSE).
+- UI/UX craftsmanship inspired by [heydamir/unslop](https://github.com/heydamir/unslop) (Damir Sokolovsky, CC BY 4.0).

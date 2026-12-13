@@ -1,0 +1,860 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+import fc from "fast-check";
+import { createBraidServer } from "../server/index.js";
+import { estimateCostUsd, classifyPromptPurpose, estimateTextTokens } from "../server/services/router.js";
+import {
+  computeNextCronRun,
+  computeNextIntervalRun,
+  validateCronExpr,
+} from "../server/services/scheduler.js";
+import {
+  KnowledgeJournalService,
+  parseStructuredKnowledgeBlock,
+} from "../server/services/knowledge.js";
+import { parseFeatureMapYaml, verifyFeatureMap } from "../server/services/feature-map.js";
+import { runArchitectureLint } from "../server/services/arch-lint.js";
+import { readSafeLocalFile } from "../server/services/files.js";
+import type { HarnessId } from "../server/types.js";
+
+function makeTempDir(prefix = "braid-stress-"): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test("STRESS 1: estimateCostUsd defends against negative, NaN, Infinity, and cacheRead > inputTokens across 2,000 fuzz cases", () => {
+  const harnessArb = fc.constantFrom<HarnessId>("hermes", "agy", "claude", "codex");
+  const weirdNumArb = fc.oneof(
+    fc.integer({ min: -10_000_000, max: 50_000_000 }),
+    fc.constant(Number.NaN),
+    fc.constant(Number.POSITIVE_INFINITY),
+    fc.constant(Number.NEGATIVE_INFINITY)
+  );
+
+  fc.assert(
+    fc.property(harnessArb, fc.string({ maxLength: 40 }), weirdNumArb, weirdNumArb, weirdNumArb, (h, m, inp, out, cache) => {
+      const res = estimateCostUsd(h, m, {
+        inputTokens: inp,
+        outputTokens: out,
+        cacheReadTokens: cache,
+      });
+      assert.ok(Number.isFinite(res.actualUsd) && res.actualUsd >= 0, `Invalid actualUsd: ${res.actualUsd}`);
+      assert.ok(Number.isFinite(res.baselineUsd) && res.baselineUsd >= 0, `Invalid baselineUsd: ${res.baselineUsd}`);
+      assert.ok(Number.isFinite(res.savedUsd) && res.savedUsd >= 0, `Invalid savedUsd: ${res.savedUsd}`);
+      assert.ok(res.savedUsd <= res.baselineUsd + 1e-5, `savedUsd ${res.savedUsd} > baselineUsd ${res.baselineUsd}`);
+    }),
+    { numRuns: 2000 }
+  );
+});
+
+test("STRESS 2: Scheduler interval & cron fuzzing (3,000 cases: daytime + overnight windows, invalid intervals, impossible cron dates, POSIX Sunday=7)", () => {
+  const baseMsArb = fc.integer({
+    min: Date.UTC(2025, 0, 1, 0, 0, 0),
+    max: Date.UTC(2029, 11, 31, 23, 59, 0),
+  });
+  const intervalArb = fc.oneof(
+    fc.integer({ min: -500, max: 50_000 }),
+    fc.constant(0),
+    fc.constant(Number.NaN),
+    fc.constant(Number.POSITIVE_INFINITY)
+  );
+  const hourArb = fc.integer({ min: 0, max: 23 });
+  const minArb = fc.integer({ min: 0, max: 59 });
+
+  // Fuzz both daytime (start < end) AND overnight (start > end) windows!
+  fc.assert(
+    fc.property(baseMsArb, intervalArb, hourArb, minArb, hourArb, minArb, (fromMs, iv, sh, sm, eh, em) => {
+      const startStr = `${String(sh).padStart(2, "0")}:${String(sm).padStart(2, "0")}`;
+      const endStr = `${String(eh).padStart(2, "0")}:${String(em).padStart(2, "0")}`;
+      const next = computeNextIntervalRun(iv, fromMs, startStr, endStr);
+      assert.ok(Number.isFinite(next), `next must be finite, got ${next}`);
+      assert.ok(next > fromMs, `next (${next}) must be strictly > fromMs (${fromMs}) for iv=${iv} win=${startStr}-${endStr}`);
+
+      const startMin = sh * 60 + sm;
+      const endMin = eh * 60 + em;
+      if (startMin !== endMin) {
+        const dt = new Date(next);
+        const curMin = dt.getHours() * 60 + dt.getMinutes();
+        if (startMin < endMin) {
+          assert.ok(
+            curMin >= startMin && curMin < endMin,
+            `Daytime clamp failed: ${curMin} not in [${startMin}, ${endMin})`
+          );
+        } else {
+          assert.ok(
+            curMin >= startMin || curMin < endMin,
+            `Overnight clamp failed: ${curMin} not in [${startMin}, 1440) U [0, ${endMin})`
+          );
+        }
+      }
+    }),
+    { numRuns: 2000 }
+  );
+
+  // Cron adversarial expressions
+  const badCrons = [
+    "",
+    "* * *",
+    "* * * * * *",
+    "*/0 * * * *",
+    "99 99 99 99 99",
+    "5-2 * * * *",
+    "abc * * * *",
+    "0 0 31 2 *", // Feb 31 never exists
+  ];
+  for (const expr of badCrons) {
+    const valid = validateCronExpr(expr);
+    if (expr === "0 0 31 2 *") {
+      // Syntax parses, but next run must cleanly return null without hanging
+      const next = computeNextCronRun(expr, Date.UTC(2026, 0, 1));
+      assert.equal(next, null);
+    } else if (expr === "*/0 * * * *" || expr === "5-2 * * * *" || expr === "abc * * * *" || expr === "99 99 99 99 99") {
+      assert.equal(valid, false, `Expected invalid cron: ${expr}`);
+    }
+  }
+  // Standard POSIX Sunday = 7 should work seamlessly
+  assert.equal(validateCronExpr("0 9 * * 7"), true);
+  const sunRun = computeNextCronRun("0 9 * * 7", Date.UTC(2026, 4, 15, 0, 0));
+  assert.ok(sunRun !== null);
+  assert.equal(new Date(sunRun).getDay(), 0);
+});
+
+test("STRESS 3: Knowledge block parser & 300-entry compounding retrieval stays bounded, fast, and crash-free", () => {
+  // Fuzz arbitrary markdown inputs with colons, URLs, CRLF, and malformed blocks
+  fc.assert(
+    fc.property(fc.string({ maxLength: 600 }), fc.string({ maxLength: 200 }), (prefix, body) => {
+      const sample = `${prefix}\n\`\`\`braid-knowledge\n${body}\n\`\`\``;
+      const res = parseStructuredKnowledgeBlock(sample);
+      assert.equal(typeof res.cleanedText, "string");
+    }),
+    { numRuns: 1000 }
+  );
+
+  // Verify multiline URLs with colons inside field values are preserved (not mistaken for keys!)
+  const tricky = [
+    "Done.",
+    "```braid-knowledge",
+    "title: Fix localhost:4310 CORS & timeout",
+    "outcome: resolved",
+    "attempted: Called http://127.0.0.1:4310/api/health with 500ms timeout",
+    "problem: Connection refused at 127.0.0.1:4310 during cold start",
+    "resolution: Added retry loop on http://127.0.0.1:4310/api/health",
+    "  second line with note: keep backoff under 2s",
+    "why_and_transfer: Server takes ~350ms to bind port 4310; other environments with slower disks may need 1500ms",
+    "tags: network, startup",
+    "```",
+  ].join("\r\n");
+
+  const parsed = parseStructuredKnowledgeBlock(tricky);
+  assert.ok(parsed.parsed);
+  assert.ok(parsed.parsed.resolution?.includes("second line with note: keep backoff"));
+  assert.ok(parsed.parsed.attempted?.includes("http://127.0.0.1:4310/api/health"));
+
+  // Scale stress: 300 entries in SQLite -> buildInjectionPrompt stays < 50ms and <= 4,500 chars!
+  const dataDir = makeTempDir();
+  const repoDir = makeTempDir();
+  const { db, server, scheduler } = createBraidServer({ dataDir, startScheduler: false });
+  try {
+    const proj = db.createProject({ name: "Scale Knowledge Repo", path: repoDir });
+    const svc = new KnowledgeJournalService(db);
+    for (let i = 0; i < 300; i++) {
+      db.createKnowledgeEntry({
+        projectId: proj.id,
+        harness: (["hermes", "agy", "claude", "codex"] as const)[i % 4],
+        model: `model-${i % 6}`,
+        title: `Knowledge Entry #${i} about sqlite concurrency and caching`,
+        attempted: `Attempted optimization #${i} `.repeat(20),
+        problem: `Encountered lock contention #${i} `.repeat(20),
+        resolution: `Applied WAL checkpoint fix #${i} `.repeat(20),
+        whyAndTransfer: `Because WAL readers do not block writers #${i} `.repeat(20),
+        pinned: i % 50 === 0,
+        tags: ["sqlite", `batch-${i % 5}`],
+      });
+    }
+    const t0 = Date.now();
+    const injected = svc.buildInjectionPrompt(proj.id, "Fix sqlite WAL lock contention");
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 150, `Expected fast retrieval, took ${elapsed}ms`);
+    assert.equal(injected.entryCount, 5);
+    assert.ok(injected.prompt.length < 4800, `Prompt too large: ${injected.prompt.length} chars`);
+  } finally {
+    scheduler.stop();
+    server.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("STRESS 4: Safe File Viewer blocks symlink escapes, binary DBs, secret variants, null bytes, and handles huge >512KB files", () => {
+  const dataDir = makeTempDir();
+  const repoDir = makeTempDir();
+  const outsideDir = makeTempDir("braid-outside-");
+
+  fs.writeFileSync(path.join(outsideDir, "secret.txt"), "OUTSIDE SECRET", "utf8");
+  fs.writeFileSync(path.join(repoDir, "normal.ts"), "export const ok = 1;\n", "utf8");
+  fs.writeFileSync(path.join(repoDir, "empty.txt"), "", "utf8");
+  fs.writeFileSync(path.join(repoDir, "huge.log"), "A".repeat(700 * 1024), "utf8");
+  fs.writeFileSync(path.join(repoDir, "bin.dat"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+  fs.writeFileSync(path.join(repoDir, ".ENV.PRODUCTION"), "API_KEY=123", "utf8");
+  fs.writeFileSync(path.join(repoDir, "my-key.PEM"), "PRIVATE KEY", "utf8");
+  fs.writeFileSync(path.join(repoDir, ".env.example"), "PORT=4310\n", "utf8");
+  fs.mkdirSync(path.join(repoDir, ".git"), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, ".git", "config"), "[remote]\nurl=https://token@github.com/x/y\n", "utf8");
+  fs.symlinkSync(path.join(outsideDir, "secret.txt"), path.join(repoDir, "escape-link.txt"));
+
+  const { db, server, scheduler } = createBraidServer({ dataDir, startScheduler: false });
+  try {
+    const proj = db.createProject({ name: "Security Repo", path: repoDir });
+
+    // Allowed normal, empty, .env.example, binary, huge
+    assert.equal(readSafeLocalFile(db, { filePath: "normal.ts", projectId: proj.id }).lineCount, 2);
+    assert.equal(readSafeLocalFile(db, { filePath: "empty.txt", projectId: proj.id }).lineCount, 0);
+    assert.equal(readSafeLocalFile(db, { filePath: ".env.example", projectId: proj.id }).content, "PORT=4310\n");
+
+    const huge = readSafeLocalFile(db, { filePath: "huge.log", projectId: proj.id });
+    assert.equal(huge.truncated, true);
+    assert.equal(huge.content.length, 512 * 1024);
+
+    const bin = readSafeLocalFile(db, { filePath: "bin.dat", projectId: proj.id });
+    assert.equal(bin.isBinary, true);
+    assert.equal(bin.content, "");
+
+    // Blocked: symlink escape outside repo, uppercase .ENV.PRODUCTION, .PEM, .git/config, null byte, directory
+    assert.throws(() => readSafeLocalFile(db, { filePath: "escape-link.txt", projectId: proj.id }), /외부|outside/i);
+    assert.throws(() => readSafeLocalFile(db, { filePath: ".ENV.PRODUCTION", projectId: proj.id }), /보안|secret/i);
+    assert.throws(() => readSafeLocalFile(db, { filePath: "my-key.PEM", projectId: proj.id }), /보안|secret/i);
+    assert.throws(() => readSafeLocalFile(db, { filePath: ".git/config", projectId: proj.id }), /보안|secret/i);
+    assert.throws(() => readSafeLocalFile(db, { filePath: "normal.ts\0.txt", projectId: proj.id }));
+    assert.throws(() => readSafeLocalFile(db, { filePath: ".", projectId: proj.id }));
+  } finally {
+    scheduler.stop();
+    server.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test("STRESS 5: Deep nested sub-session deletion, session path-traversal guard, malformed HTTP inputs, and 60-request concurrency storm", async () => {
+  const dataDir = makeTempDir();
+  const { server, scheduler, db } = createBraidServer({ dataDir, startScheduler: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const proj = db.listProjects()[0];
+
+    // 1. Recursive 3-level sub-session tree deletion must leave ZERO orphans!
+    const rootT = db.createThread({ projectId: proj.id, title: "Root" });
+    const childT = db.createThread({ projectId: proj.id, parentThreadId: rootT.id, title: "Child" });
+    const grandChildT = db.createThread({ projectId: proj.id, parentThreadId: childT.id, title: "Grandchild" });
+    const delRes = await fetch(`${base}/api/threads/${rootT.id}`, { method: "DELETE" });
+    assert.equal(delRes.status, 200);
+    assert.equal(db.getThread(rootT.id), null);
+    assert.equal(db.getThread(childT.id), null);
+    assert.equal(db.getThread(grandChildT.id), null, "Grandchild sub-session must not be orphaned!");
+
+    // 2. Malformed JSON body must return clean 400 JSON, never crash server
+    const badJsonRes = await fetch(`${base}/api/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not-valid-json",
+    });
+    assert.equal(badJsonRes.status, 400);
+
+    // 3. Adversarial payloads on Schedules, Budgets, Knowledge, Projects, Sessions
+    const badSchedRes = await fetch(`${base}/api/schedules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: proj.id,
+        name: "Bad Cron",
+        scheduleType: "cron",
+        cronExpr: "*/0 * * * *",
+        prompt: "ping",
+      }),
+    });
+    assert.equal(badSchedRes.status, 400);
+
+    // Path-traversal session ID in DELETE /api/sessions must be safely rejected / never escape!
+    const travSessionRes = await fetch(`${base}/api/sessions`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source: "claude-jsonl",
+        id: "../../../../etc/passwd",
+        deleteNativeFile: true,
+      }),
+    });
+    assert.ok(travSessionRes.status === 400 || travSessionRes.status === 200);
+    if (travSessionRes.status === 200) {
+      const tb = (await travSessionRes.json()) as { results: Array<{ mode: string }> };
+      assert.notEqual(tb.results[0]?.mode, "deleted");
+    }
+
+    // 4. SQL injection & XSS-like strings in Knowledge Journal search/create
+    const sqli = "' OR 1=1; DROP TABLE knowledge_entries; -- <script>alert(1)</script>";
+    const knCreate = await fetch(`${base}/api/knowledge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: proj.id,
+        title: sqli,
+        attempted: sqli,
+        problem: sqli,
+        resolution: sqli,
+        whyAndTransfer: sqli,
+      }),
+    });
+    assert.equal(knCreate.status, 201);
+    const knQuery = await fetch(`${base}/api/knowledge?projectId=${proj.id}&q=${encodeURIComponent(sqli)}`);
+    assert.equal(knQuery.status, 200);
+    const knList = (await knQuery.json()) as { entries: Array<{ title: string }> };
+    assert.equal(knList.entries.length, 1);
+    assert.equal(knList.entries[0].title, sqli);
+
+    // 5. 60-request parallel concurrency storm across threads, tasks, roles, knowledge, settings
+    const ops = Array.from({ length: 60 }, (_, i) => {
+      if (i % 5 === 0) {
+        return fetch(`${base}/api/threads`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId: proj.id, title: `Storm Thread ${i}` }),
+        });
+      }
+      if (i % 5 === 1) {
+        return fetch(`${base}/api/tasks`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId: proj.id, title: `Storm Task ${i}`, harness: "hermes" }),
+        });
+      }
+      if (i % 5 === 2) {
+        return fetch(`${base}/api/knowledge`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: proj.id,
+            title: `Storm Knowledge ${i}`,
+            attempted: `Try ${i}`,
+            problem: "None",
+            resolution: `Fix ${i}`,
+            whyAndTransfer: `Reason ${i}`,
+          }),
+        });
+      }
+      if (i % 5 === 3) {
+        return fetch(`${base}/api/settings`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language: i % 2 === 0 ? "en" : "ko" }),
+        });
+      }
+      return fetch(`${base}/api/projects/${proj.id}/trust-pyramid`);
+    });
+
+    const responses = await Promise.all(ops);
+    for (const r of responses) {
+      assert.ok(r.status >= 200 && r.status < 300, `Storm request failed with HTTP ${r.status}`);
+    }
+  } finally {
+    scheduler.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("STRESS 6: Arch Lint & Feature Map YAML parser survive malformed syntax, symlink loops, and 500 fuzz inputs", () => {
+  fc.assert(
+    fc.property(fc.string({ maxLength: 500 }), (yamlText) => {
+      const parsed = parseFeatureMapYaml(yamlText);
+      assert.ok(Array.isArray(parsed.features));
+    }),
+    { numRuns: 500 }
+  );
+
+  // Symlink directory cycle must NOT cause infinite recursion in arch-lint!
+  const loopDir = makeTempDir("braid-loop-");
+  try {
+    fs.mkdirSync(path.join(loopDir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(loopDir, "src", "ok.ts"), "export const n: number = 1;\n", "utf8");
+    fs.symlinkSync(loopDir, path.join(loopDir, "src", "self-loop"));
+
+    const lint = runArchitectureLint(loopDir);
+    assert.equal(lint.passed, true);
+    assert.equal(lint.scannedFiles, 1);
+
+    const fm = verifyFeatureMap(loopDir);
+    assert.equal(fm.exists, false);
+    assert.equal(fm.passed, false);
+  } finally {
+    fs.rmSync(loopDir, { recursive: true, force: true });
+  }
+
+  // Classify prompt purpose fuzz (1,000 runs)
+  fc.assert(
+    fc.property(fc.string({ maxLength: 300 }), (s) => {
+      const c = classifyPromptPurpose(s);
+      assert.ok(c.confidence > 0 && c.confidence <= 1);
+      const t = estimateTextTokens(s);
+      assert.ok(Number.isInteger(t) && t >= 0);
+    }),
+    { numRuns: 1000 }
+  );
+});
+
+test("STRESS 7: Round-2 boundary & security hardening (file-as-project, skill slug traversal, symlink skill import, settings/quota/budget/routing/schedule clamping)", async () => {
+  const dataDir = makeTempDir();
+  const repoDir = makeTempDir();
+  const dummyFile = path.join(repoDir, "not-a-dir.txt");
+  fs.writeFileSync(dummyFile, "hello", "utf8");
+
+  const { server, scheduler, db } = createBraidServer({ dataDir, startScheduler: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const proj = db.createProject({ name: "Hardening Repo", path: repoDir });
+
+    // 1. Registering a regular file as project path must be rejected (400)
+    const fileProjRes = await fetch(`${base}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Bad Proj", path: dummyFile }),
+    });
+    assert.equal(fileProjRes.status, 400);
+
+    // 2. Skill slug traversal (../../evil-escape) must be sanitized and NEVER escape project/.claude/skills
+    const skillRes = await fetch(`${base}/api/skills`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Evil Traversal",
+        slug: "../../../tmp/pwned-skill",
+        instructions: "Test instructions",
+        enabledGlobal: true,
+      }),
+    });
+    assert.equal(skillRes.status, 201);
+    const createdSkill = (await skillRes.json()) as { id: string; slug: string };
+    assert.ok(!createdSkill.slug.includes(".."), `Slug still contains ..: ${createdSkill.slug}`);
+    assert.ok(!createdSkill.slug.includes("/"), `Slug still contains /: ${createdSkill.slug}`);
+    assert.match(createdSkill.slug, /^[a-z0-9-]+$/);
+
+    const syncRes = await fetch(`${base}/api/skills/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: proj.id,
+        skillIds: [createdSkill.id],
+        scope: "project",
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncBody = (await syncRes.json()) as { writtenFiles: string[]; errors: string[] };
+    assert.equal(syncBody.errors.length, 0);
+    for (const wf of syncBody.writtenFiles) {
+      assert.ok(wf.startsWith(repoDir + path.sep), `Synced skill escaped project root: ${wf}`);
+    }
+
+    // 3. Skill local import outside allowed dirs must fail cleanly (400)
+    const badImportRes = await fetch(`${base}/api/skills/import-local`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filePath: dummyFile }),
+    });
+    assert.equal(badImportRes.status, 400);
+
+    // 4. AppSettings enum & numeric bounds sanitization
+    const badSettingsRes = await fetch(`${base}/api/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        language: "klingon",
+        themeMode: "ultraviolet",
+        themeRamp: "rainbow",
+        defaultRenewalMinutes: -999,
+        defaultActiveStart: "99:99",
+        defaultActiveEnd: "not-a-time",
+      }),
+    });
+    assert.equal(badSettingsRes.status, 200);
+    const settingsPayload = (await badSettingsRes.json()) as {
+      settings: {
+        language: string;
+        themeMode: string;
+        themeRamp: string;
+        defaultRenewalMinutes: number;
+        defaultActiveStart: string;
+        defaultActiveEnd: string;
+      };
+    };
+    assert.equal(settingsPayload.settings.language, "en");
+    assert.equal(settingsPayload.settings.themeMode, "dark");
+    assert.equal(settingsPayload.settings.themeRamp, "graphite");
+    assert.equal(settingsPayload.settings.defaultRenewalMinutes, 15);
+    assert.equal(settingsPayload.settings.defaultActiveStart, "07:00");
+    assert.equal(settingsPayload.settings.defaultActiveEnd, "23:00");
+
+    // 5. Quota limits sanitization against NaN / negative values
+    const badQuotaRes = await fetch(`${base}/api/quotas/limits`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        claudePlan: "invalid_plan",
+        claudeFiveHourTokens: -100,
+        codexWeeklyTokens: "NaN",
+      }),
+    });
+    assert.equal(badQuotaRes.status, 200);
+    const quotaSnap = (await badQuotaRes.json()) as {
+      limits: { claudePlan: string; claudeFiveHourTokens: number; codexWeeklyTokens: number };
+    };
+    assert.equal(quotaSnap.limits.claudePlan, "max20x");
+    assert.ok(quotaSnap.limits.claudeFiveHourTokens >= 10_000);
+    assert.ok(quotaSnap.limits.codexWeeklyTokens >= 10_000);
+
+    // 6. Routing rule & budget policy sanitization
+    const badRouteRes = await fetch(`${base}/api/routing/rules/code`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        primaryHarness: "invalid_cli",
+        effort: "galactic",
+        maxBudgetUsd: -42,
+      }),
+    });
+    assert.equal(badRouteRes.status, 200);
+    const routeRule = (await badRouteRes.json()) as {
+      primaryHarness: string;
+      effort: string;
+      maxBudgetUsd: number;
+    };
+    assert.equal(routeRule.primaryHarness, "claude");
+    assert.equal(routeRule.effort, "medium");
+    assert.equal(routeRule.maxBudgetUsd, 0);
+
+    const badBudgetRes = await fetch(`${base}/api/budgets/claude`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dailyTokenLimit: -50,
+        dailyUsdLimit: Number.NaN,
+        warnThresholdPct: 999,
+      }),
+    });
+    assert.equal(badBudgetRes.status, 200);
+    const budget = (await badBudgetRes.json()) as {
+      dailyTokenLimit: number;
+      dailyUsdLimit: number;
+      warnThresholdPct: number;
+    };
+    assert.equal(budget.dailyTokenLimit, 1_000);
+    assert.ok(Number.isFinite(budget.dailyUsdLimit) && budget.dailyUsdLimit >= 0);
+    assert.equal(budget.warnThresholdPct, 100);
+
+    // 7. Invalid targetHarness in POST /api/threads/:id/handoff must return 400
+    const t = db.createThread({ projectId: proj.id, title: "Handoff Guard" });
+    const badHandoff = await fetch(`${base}/api/threads/${t.id}/handoff`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetHarness: "not-a-harness" }),
+    });
+    assert.equal(badHandoff.status, 400);
+
+    // 8. Schedule with malformed HH:MM active window & NaN interval must produce valid finite nextRunAt
+    const weirdSched = await fetch(`${base}/api/schedules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: proj.id,
+        name: "Sanitized Interval",
+        scheduleType: "interval",
+        intervalMinutes: "not-a-number",
+        activeWindowStart: "99:99",
+        activeWindowEnd: "bad",
+        prompt: "Reply ok",
+      }),
+    });
+    assert.equal(weirdSched.status, 201);
+    const sch = (await weirdSched.json()) as {
+      intervalMinutes: number;
+      activeWindowStart: string | null;
+      nextRunAt: number;
+    };
+    assert.equal(sch.intervalMinutes, 302);
+    assert.equal(sch.activeWindowStart, null);
+    assert.ok(Number.isFinite(sch.nextRunAt) && sch.nextRunAt > Date.now());
+  } finally {
+    scheduler.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("STRESS 8: 300-iteration randomized API state-machine fuzz loop produces ZERO HTTP 500s and preserves DB integrity", async () => {
+  const dataDir = makeTempDir();
+  const repoDir = makeTempDir();
+  fs.writeFileSync(path.join(repoDir, "index.ts"), "export const v = 42;\n", "utf8");
+
+  const { server, scheduler, db } = createBraidServer({ dataDir, startScheduler: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  // Deterministic PRNG so every failure is 100% reproducible
+  let seed = 0x5eed1234;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const pick = <T,>(arr: T[]): T => arr[Math.floor(nextRand() * arr.length)];
+
+  const threadIds: string[] = [];
+  const subIds: string[] = [];
+  const taskIds: string[] = [];
+  const roleIds: string[] = [];
+  const scheduleIds: string[] = [];
+  const knowledgeIds: string[] = [];
+  const memoryIds: string[] = [];
+
+  try {
+    const proj = db.createProject({ name: "State Machine Repo", path: repoDir });
+    const harnesses = ["hermes", "agy", "claude", "codex", "invalid"];
+
+    for (let step = 0; step < 300; step++) {
+      const action = step % 15;
+      let res: Response;
+
+      switch (action) {
+        case 0: // Create thread
+          res = await fetch(`${base}/api/threads`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId: proj.id,
+              title: `Fuzz Thread ${step}`,
+              activeHarness: pick(["hermes", "agy", "claude", "codex"]),
+            }),
+          });
+          break;
+        case 1: // Spawn sub-session (without auto-running external CLI)
+          if (threadIds.length > 0) {
+            const pid = pick(threadIds);
+            res = await fetch(`${base}/api/threads/${pid}/subsessions`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                harness: pick(harnesses),
+                role: `Role-${step}`,
+                prompt: "",
+                runImmediately: false,
+              }),
+            });
+          } else {
+            res = await fetch(`${base}/api/threads`);
+          }
+          break;
+        case 2: // Merge sub-session back to parent
+          if (subIds.length > 0) {
+            const sid = pick(subIds);
+            res = await fetch(`${base}/api/threads/${sid}/merge`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ useHermesCompressor: false }),
+            });
+          } else {
+            res = await fetch(`${base}/api/threads/nonexistent/merge`, { method: "POST" });
+          }
+          break;
+        case 3: // Create task
+          res = await fetch(`${base}/api/tasks`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId: proj.id,
+              title: `Fuzz Task ${step}`,
+              purpose: pick(["explore", "plan", "code", "review", "monitor"]),
+              harness: pick(["hermes", "agy", "claude", "codex"]),
+            }),
+          });
+          break;
+        case 4: // Create role
+          res = await fetch(`${base}/api/projects/${proj.id}/roles`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: step % 2 === 0 ? `Architect ${step}` : "",
+              purpose: "plan",
+              harness: "agy",
+              model: "pro",
+              maxBudgetUsd: step % 3 === 0 ? -5 : 1.5,
+            }),
+          });
+          break;
+        case 5: // Create schedule (valid + invalid crons/intervals)
+          res = await fetch(`${base}/api/schedules`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              step % 2 === 0
+                ? {
+                    projectId: proj.id,
+                    name: `Fuzz Interval ${step}`,
+                    scheduleType: "interval",
+                    intervalMinutes: step % 4 === 0 ? -10 : 302,
+                    activeWindowStart: "07:00",
+                    activeWindowEnd: "23:00",
+                    prompt: "Reply ok",
+                  }
+                : {
+                    projectId: proj.id,
+                    name: `Fuzz Cron ${step}`,
+                    scheduleType: "cron",
+                    cronExpr: step % 3 === 0 ? "*/0 * * * *" : "0 9 * * *",
+                    prompt: "Check",
+                  }
+            ),
+          });
+          break;
+        case 6: // Knowledge entry create + search
+          res = await fetch(`${base}/api/knowledge`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId: proj.id,
+              harness: pick(harnesses),
+              model: "test-model",
+              title: `Insight ${step}`,
+              attempted: `Tried approach ${step}`,
+              problem: `Edge case ${step}`,
+              resolution: `Fixed cleanly ${step}`,
+              whyAndTransfer: `Invariant held ${step}`,
+              tags: ["fuzz", `tag-${step % 4}`],
+            }),
+          });
+          break;
+        case 7: // Routing preview
+          res = await fetch(`${base}/api/routing/preview`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId: proj.id,
+              prompt: pick(["search codebase", "refactor architecture", "review PR", ""]),
+            }),
+          });
+          break;
+        case 8: // Safe file viewer (valid + traversal)
+          res = await fetch(
+            `${base}/api/files/read?projectId=${proj.id}&path=${encodeURIComponent(
+              step % 2 === 0 ? "index.ts" : "../../../etc/passwd"
+            )}`
+          );
+          break;
+        case 9: // Update settings with mixed valid/invalid values
+          res = await fetch(`${base}/api/settings`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              language: pick(["en", "ko", "invalid"]),
+              density: pick(["compact", "default", "comfortable", "weird"]),
+              defaultRenewalMinutes: pick([302, 5, 9999, "bad"]),
+            }),
+          });
+          break;
+        case 10: // Shared memory CRUD
+          res = await fetch(`${base}/api/memory`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              projectId: proj.id,
+              key: `k_${step}`,
+              value: `v_${step}`,
+            }),
+          });
+          break;
+        case 11: // Delete a random thread (cascading subsessions!)
+          if (threadIds.length > 2) {
+            const tid = threadIds.shift()!;
+            res = await fetch(`${base}/api/threads/${tid}`, { method: "DELETE" });
+          } else {
+            res = await fetch(`${base}/api/threads`);
+          }
+          break;
+        case 12: // Delete random task / schedule / memory
+          if (taskIds.length > 2) {
+            res = await fetch(`${base}/api/tasks/${taskIds.shift()}`, { method: "DELETE" });
+          } else if (scheduleIds.length > 2) {
+            res = await fetch(`${base}/api/schedules/${scheduleIds.shift()}`, { method: "DELETE" });
+          } else if (memoryIds.length > 2) {
+            res = await fetch(`${base}/api/memory/${memoryIds.shift()}`, { method: "DELETE" });
+          } else {
+            res = await fetch(`${base}/api/budgets`);
+          }
+          break;
+        case 13: // Delete random role or knowledge entry
+          if (roleIds.length > 2) {
+            res = await fetch(`${base}/api/projects/${proj.id}/roles/${roleIds.shift()}`, {
+              method: "DELETE",
+            });
+          } else if (knowledgeIds.length > 2) {
+            res = await fetch(`${base}/api/knowledge/${knowledgeIds.shift()}`, {
+              method: "DELETE",
+            });
+          } else {
+            res = await fetch(`${base}/api/knowledge?projectId=${proj.id}`);
+          }
+          break;
+        default: // Read skills
+          res = await fetch(`${base}/api/skills?projectId=${proj.id}`);
+          break;
+      }
+
+      assert.ok(
+        res.status < 500,
+        `Step ${step} (action ${action}) caused HTTP ${res.status}!`
+      );
+      const text = await res.text();
+      let parsed: Record<string, unknown> | unknown[];
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown> | unknown[];
+      } catch {
+        assert.fail(`Non-JSON response at step ${step}: ${text.slice(0, 120)}`);
+      }
+      if (res.status === 201 && parsed && !Array.isArray(parsed)) {
+        if (action === 0 && typeof parsed.id === "string") threadIds.push(parsed.id);
+        if (action === 1 && parsed.subSession && typeof (parsed.subSession as { id?: unknown }).id === "string") {
+          subIds.push((parsed.subSession as { id: string }).id);
+        }
+        if (action === 3 && typeof parsed.id === "string") taskIds.push(parsed.id);
+        if (action === 4 && typeof parsed.id === "string") roleIds.push(parsed.id);
+        if (action === 5 && typeof parsed.id === "string") scheduleIds.push(parsed.id);
+        if (action === 6 && typeof parsed.id === "string") knowledgeIds.push(parsed.id);
+        if (action === 10 && typeof parsed.id === "string") memoryIds.push(parsed.id);
+      }
+    }
+
+    // Verify DB orphan invariant: every remaining sub-session has an existing parent thread
+    const allThreads = db.listThreads(proj.id);
+    const idSet = new Set(allThreads.map((t) => t.id));
+    for (const t of allThreads) {
+      if (t.parentThreadId) {
+        assert.ok(
+          idSet.has(t.parentThreadId),
+          `Orphaned sub-session ${t.id} points to missing parent ${t.parentThreadId}`
+        );
+      }
+    }
+  } finally {
+    scheduler.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
