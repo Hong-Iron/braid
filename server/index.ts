@@ -6,6 +6,7 @@ import cors from "cors";
 import { WebSocketServer, WebSocket } from "ws";
 import { checkLocalRequest, isLoopbackOrigin, readLocalRequestHeaders } from "./services/local-guard.js";
 import { UpdateCheckService } from "./services/update-check.js";
+import { pickFolder } from "./services/folder-picker.js";
 import { getAppVersion, getWebDir } from "./runtime.js";
 import { OrchestratorDB } from "./db.js";
 import { AdapterRegistry } from "./adapters/index.js";
@@ -172,6 +173,22 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
   // ---- Projects ----
   app.get("/api/projects", (_req, res) => {
     res.json(db.listProjects());
+  });
+
+  // Native folder chooser (Finder on macOS) for picking a project path.
+  let pickingFolder = false;
+  app.post("/api/system/pick-folder", async (req, res) => {
+    if (pickingFolder) {
+      res.status(409).json({ error: "A folder dialog is already open" });
+      return;
+    }
+    pickingFolder = true;
+    try {
+      const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.slice(0, 200) : undefined;
+      res.json(await pickFolder(prompt));
+    } finally {
+      pickingFolder = false;
+    }
   });
 
   app.post("/api/projects", (req, res) => {

@@ -1,0 +1,44 @@
+name: Release executables
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and upload (e.g. v0.2.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build:exe
+      - name: Smoke test
+        shell: bash
+        run: |
+          bin=$(ls release/braid-* | head -n 1)
+          "$bin" --version
+      - name: Package and upload
+        shell: bash
+        run: |
+          files=$(sh scripts/package-exe.sh)
+          gh release upload "$TAG" $files --clobber
