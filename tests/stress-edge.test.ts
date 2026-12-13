@@ -983,3 +983,104 @@ test("STRESS 9: Home GitHub-style contribution heatmap & persistent TODO manager
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test("STRESS 10: Local-only guard blocks cross-site HTTP/WebSocket callers and DNS-rebinding hosts while allowing the UI and local CLIs", async () => {
+  const http = await import("node:http");
+  const { WebSocket } = await import("ws");
+  const { checkLocalRequest, isLoopbackHostHeader, isLoopbackOrigin } = await import(
+    "../server/services/local-guard.js"
+  );
+
+  // Pure checks
+  for (const host of ["127.0.0.1:4310", "localhost:5173", "[::1]:4310", "app.localhost", "LOCALHOST"]) {
+    assert.equal(isLoopbackHostHeader(host), true, host);
+  }
+  for (const host of [undefined, "", "evil.com", "127.0.0.1.evil.com:4310", "localhost.evil.com", "192.168.0.10:4310"]) {
+    assert.equal(isLoopbackHostHeader(host), false, String(host));
+  }
+  for (const origin of ["http://127.0.0.1:4310", "http://localhost:5173", "https://localhost"]) {
+    assert.equal(isLoopbackOrigin(origin), true, origin);
+  }
+  for (const origin of ["null", "https://evil.com", "http://127.0.0.1.nip.io", "file://", "chrome-extension://abc"]) {
+    assert.equal(isLoopbackOrigin(origin), false, origin);
+  }
+  fc.assert(
+    fc.property(fc.domain(), (domain) => {
+      fc.pre(!domain.endsWith("localhost"));
+      assert.notEqual(checkLocalRequest({ host: "127.0.0.1:4310", origin: `https://${domain}` }), null);
+      assert.notEqual(checkLocalRequest({ host: `${domain}:4310` }), null);
+    }),
+    { numRuns: 300 }
+  );
+
+  const dataDir = makeTempDir();
+  const { server, scheduler } = createBraidServer({ dataDir, startScheduler: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+
+  const request = (method: string, urlPath: string, headers: Record<string, string>, body?: string) =>
+    new Promise<{ status: number; body: string; acao?: string }>((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, method, path: urlPath, headers }, (res) => {
+        let data = "";
+        res.on("data", (c) => (data += c));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            body: data,
+            acao: res.headers["access-control-allow-origin"] as string | undefined,
+          })
+        );
+      });
+      req.on("error", reject);
+      if (body) req.write(body);
+      req.end();
+    });
+
+  const wsOpens = (origin?: string) =>
+    new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, origin ? { origin } : {});
+      ws.on("open", () => {
+        ws.close();
+        resolve(true);
+      });
+      ws.on("error", () => resolve(false));
+    });
+
+  try {
+    const local = `127.0.0.1:${port}`;
+    const todo = JSON.stringify({ title: "guard check" });
+
+    // Allowed: local CLI (no Origin), same-origin UI, Vite dev origin
+    assert.equal((await request("GET", "/api/health", { Host: local })).status, 200);
+    assert.equal(
+      (await request("POST", "/api/todos", { Host: local, Origin: `http://${local}`, "Content-Type": "application/json" }, todo)).status < 400,
+      true
+    );
+    const dev = await request("GET", "/api/health", { Host: local, Origin: "http://localhost:5173" });
+    assert.equal(dev.status, 200);
+    assert.equal(dev.acao, "http://localhost:5173");
+
+    // Blocked: cross-site origin (CSRF), opaque origin, DNS rebinding host, cross-site fetch metadata
+    const evil = await request("POST", "/api/todos", { Host: local, Origin: "https://evil.example", "Content-Type": "application/json" }, todo);
+    assert.equal(evil.status, 403);
+    assert.equal(evil.acao, undefined);
+    assert.equal((await request("POST", "/api/todos", { Host: local, Origin: "null", "Content-Type": "text/plain" }, todo)).status, 403);
+    assert.equal((await request("GET", "/api/health", { Host: `rebind.evil.example:${port}` })).status, 403);
+    assert.equal((await request("GET", "/api/files/read", { Host: local, "Sec-Fetch-Site": "cross-site" })).status, 403);
+    const preflight = await request("OPTIONS", "/api/threads", {
+      Host: local,
+      Origin: "https://evil.example",
+      "Access-Control-Request-Method": "POST",
+    });
+    assert.equal(preflight.status, 403);
+
+    // WebSocket: local clients and loopback origins connect, foreign origins are refused
+    assert.equal(await wsOpens(), true);
+    assert.equal(await wsOpens(`http://${local}`), true);
+    assert.equal(await wsOpens("https://evil.example"), false);
+  } finally {
+    scheduler.stop();
+    server.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

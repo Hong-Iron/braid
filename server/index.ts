@@ -4,6 +4,7 @@ import path from "node:path";
 import express from "express";
 import cors from "cors";
 import { WebSocketServer, WebSocket } from "ws";
+import { checkLocalRequest, isLoopbackOrigin, readLocalRequestHeaders } from "./services/local-guard.js";
 import { OrchestratorDB } from "./db.js";
 import { AdapterRegistry } from "./adapters/index.js";
 import { SmartRouter } from "./services/router.js";
@@ -80,7 +81,19 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
   const knowledge = new KnowledgeJournalService(db, adapters);
 
   const app = express();
-  app.use(cors());
+  // Reject DNS-rebinding hosts and cross-site callers before anything else runs:
+  // the API can launch agents with permission prompts disabled.
+  app.use((req, res, next) => {
+    const headers = readLocalRequestHeaders(req.headers);
+    const scoped = req.path.startsWith("/api") || req.path.startsWith("/ws");
+    const reason = checkLocalRequest(scoped ? headers : { ...headers, secFetchSite: undefined });
+    if (reason) {
+      res.status(403).json({ error: reason });
+      return;
+    }
+    next();
+  });
+  app.use(cors({ origin: (origin, cb) => cb(null, origin === undefined || isLoopbackOrigin(origin)) }));
   app.use(express.json({ limit: "4mb" }));
   app.use(
     (
@@ -98,7 +111,12 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
   );
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: "/ws" });
+  const wss = new WebSocketServer({
+    server,
+    path: "/ws",
+    verifyClient: (info: { req: http.IncomingMessage }) =>
+      checkLocalRequest(readLocalRequestHeaders(info.req.headers)) === null,
+  });
 
   const clients = new Set<WebSocket>();
   wss.on("connection", (ws) => {
