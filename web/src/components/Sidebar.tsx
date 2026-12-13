@@ -8,11 +8,13 @@ import {
   Home,
   KanbanSquare,
   MessageSquareCode,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Sliders,
 } from "lucide-react";
 import type { HarnessStatus, Project, QuotaSnapshot } from "../types";
-import { formatUsdFixed } from "../lib/format";
+import { formatPercent, formatUsdFixed } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { QuotaCornerWidget } from "./QuotaCornerWidget";
 
@@ -42,6 +44,7 @@ interface SidebarProps {
   quotaLoading: boolean;
   onRefreshQuota: () => Promise<void>;
   onQuotaUpdated: (next: QuotaSnapshot) => void;
+  onCollapse: () => void;
 }
 
 const NAV_ITEMS: Array<{
@@ -109,11 +112,12 @@ export function Sidebar({
   quotaLoading,
   onRefreshQuota,
   onQuotaUpdated,
+  onCollapse,
 }: SidebarProps) {
   const { lang, tr, setLanguage } = useI18n();
   return (
     <aside className="flex h-full w-60 shrink-0 flex-col border-r border-line bg-deep">
-      <div className="flex h-14 items-center justify-between border-b border-line px-4">
+      <div className="flex h-14 items-center justify-between border-b border-line px-3.5">
         <div className="flex items-center gap-2.5">
           <BraidMark />
           <div className="leading-none">
@@ -121,7 +125,7 @@ export function Sidebar({
             <div className="mt-1 font-mono text-[11px] text-ink-3">4-engine cockpit</div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setLanguage(lang === "en" ? "ko" : "en")}
@@ -132,13 +136,22 @@ export function Sidebar({
           </button>
           <span
             title={wsConnected ? tr("Stream connected", "스트림 연결됨") : tr("Reconnecting", "재연결 대기")}
-            className="flex items-center gap-1.5 text-[11px] text-ink-3"
+            className="flex items-center justify-center px-0.5 text-[11px] text-ink-3"
           >
             <span
               className="h-2 w-2 rounded-full"
               style={{ backgroundColor: wsConnected ? "#4cc38a" : "#e5484d" }}
             />
           </span>
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label={tr("Close sidebar", "좌측 사이드바 닫기")}
+            title={tr("Close sidebar (⌘B)", "좌측 사이드바 닫기 (⌘B)")}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-card hover:text-ink"
+          >
+            <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} />
+          </button>
         </div>
       </div>
 
@@ -203,5 +216,135 @@ export function Sidebar({
         </div>
       </div>
     </aside>
+  );
+}
+
+interface CollapsedTopStripProps {
+  activeTab: NavTab;
+  onSelectTab: (tab: NavTab) => void;
+  projects: Project[];
+  selectedProjectId: string;
+  onSelectProject: (id: string) => void;
+  wsConnected: boolean;
+  todaySavedUsd: number;
+  quota: QuotaSnapshot | null;
+  onExpand: () => void;
+}
+
+/**
+ * Calm compact utility bar rendered only while the left sidebar is collapsed,
+ * keeping 1-click sidebar reopen (⌘B), quick navigation, and live 5h/7d quota always visible.
+ */
+export function CollapsedTopStrip({
+  activeTab,
+  onSelectTab,
+  projects,
+  selectedProjectId,
+  onSelectProject,
+  wsConnected,
+  todaySavedUsd,
+  quota,
+  onExpand,
+}: CollapsedTopStripProps) {
+  const { lang, tr, setLanguage } = useI18n();
+  const visiblePools = (quota?.pools ?? []).filter(
+    (p) => !p.unlimited && (p.fiveHour.remainingPct !== null || p.weekly.remainingPct !== null)
+  );
+
+  return (
+    <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-line bg-deep px-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={onExpand}
+          aria-label={tr("Open sidebar", "좌측 사이드바 열기")}
+          title={tr("Open sidebar (⌘B)", "좌측 사이드바 열기 (⌘B)")}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-card px-2 text-[12px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-raised"
+        >
+          <PanelLeftOpen className="h-3.5 w-3.5 text-ink-2" strokeWidth={1.5} />
+          <BraidMark />
+          <span className="hidden sm:inline">Braid</span>
+          <kbd className="keycap ml-0.5 hidden md:inline-flex">⌘B</kbd>
+        </button>
+
+        <select
+          value={activeTab}
+          onChange={(e) => onSelectTab(e.target.value as NavTab)}
+          aria-label={tr("Switch view", "화면 이동")}
+          className="surface-input h-7 shrink-0 px-2.5 text-[12px] font-medium"
+        >
+          {NAV_ITEMS.map((item) => (
+            <option key={item.id} value={item.id}>
+              {tr(item.en, item.ko)}
+            </option>
+          ))}
+        </select>
+
+        {projects.length > 0 && (
+          <select
+            value={selectedProjectId}
+            onChange={(e) => onSelectProject(e.target.value)}
+            aria-label={tr("Project", "프로젝트")}
+            className="surface-input hidden h-7 shrink-0 max-w-[180px] px-2.5 text-[12px] sm:block"
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2.5 text-[11px]">
+        {/* Always-on compact 5h / 7d quota summary even when sidebar is closed */}
+        {visiblePools.length > 0 && (
+          <div className="hidden items-center gap-2 md:flex">
+            {visiblePools.slice(0, 3).map((pool) => {
+              const pct5h = pool.fiveHour.remainingPct;
+              const pct7d = pool.weekly.remainingPct;
+              return (
+                <button
+                  key={pool.id}
+                  type="button"
+                  onClick={onExpand}
+                  title={tr("Open sidebar for full quota details", "사이드바를 열어 전체 쿼터 상세 보기")}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-card px-2 py-0.5 font-mono text-[10.5px] tabular-nums text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+                >
+                  <span className="font-sans font-medium text-ink">{pool.label}</span>
+                  {pct5h !== null && (
+                    <span className={pct5h <= 20 ? "text-negative" : "text-accent"}>
+                      5h {formatPercent(pct5h)}
+                    </span>
+                  )}
+                  {pct7d !== null && (
+                    <span className="text-ink-3">7d {formatPercent(pct7d)}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <span className="hidden items-center gap-1 font-mono text-[11.5px] font-medium tabular-nums text-accent sm:inline-flex">
+          {formatUsdFixed(todaySavedUsd)}
+        </span>
+
+        <button
+          type="button"
+          onClick={() => setLanguage(lang === "en" ? "ko" : "en")}
+          title={tr("Switch language (EN / 한국어)", "언어 전환 (English / 한국어)")}
+          className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+        >
+          {lang === "en" ? "EN" : "KO"}
+        </button>
+
+        <span
+          title={wsConnected ? tr("Stream connected", "스트림 연결됨") : tr("Reconnecting", "재연결 대기")}
+          className="h-2 w-2 rounded-full"
+          style={{ backgroundColor: wsConnected ? "#4cc38a" : "#e5484d" }}
+        />
+      </div>
+    </div>
   );
 }

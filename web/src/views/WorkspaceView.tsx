@@ -8,6 +8,8 @@ import {
   GitBranch,
   GitMerge,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Send,
   Square,
@@ -140,6 +142,25 @@ export function WorkspaceView({
   const [subSessions, setSubSessions] = useState<SubSessionSummary[]>([]);
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [isRunning, setIsRunning] = useState(false);
+  const [threadsPaneCollapsed, setThreadsPaneCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("braid_threads_pane_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleThreadsPane = () => {
+    setThreadsPaneCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("braid_threads_pane_collapsed", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Quick Add Project modal inside Workspace
   const [showAddProject, setShowAddProject] = useState(false);
@@ -695,6 +716,7 @@ export function WorkspaceView({
   return (
     <div className="relative flex h-full min-h-0 flex-1 overflow-hidden">
       {/* Left Thread & Sub-Session Tree */}
+      {!threadsPaneCollapsed && (
       <div className="flex w-56 xl:w-60 shrink-0 flex-col border-r border-line bg-deep">
         {/* In-Workspace Project Switcher */}
         <div className="border-b border-line px-3 py-2.5 space-y-1.5">
@@ -737,17 +759,29 @@ export function WorkspaceView({
           )}
         </div>
 
-        <div className="flex h-11 items-center justify-between border-b border-line px-3.5">
+        <div className="flex h-11 items-center justify-between border-b border-line px-3">
           <span className="text-[12.5px] font-medium text-ink">
             {tr("Threads · Subs", "스레드 · 서브 세션")}
           </span>
-          <button
-            onClick={handleNewThread}
-            className="btn-secondary inline-flex h-7 items-center gap-1 px-2 text-[11.5px]"
-          >
-            <Plus className="h-3.5 w-3.5 text-ink-2" strokeWidth={1.5} />
-            {tr("New", "새 스레드")}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleNewThread}
+              className="btn-secondary inline-flex h-7 items-center gap-1 px-2 text-[11.5px]"
+            >
+              <Plus className="h-3.5 w-3.5 text-ink-2" strokeWidth={1.5} />
+              {tr("New", "새 스레드")}
+            </button>
+            <button
+              type="button"
+              onClick={toggleThreadsPane}
+              aria-label={tr("Close threads panel", "스레드 목록 닫기")}
+              title={tr("Close threads panel", "스레드 목록 닫기")}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-card hover:text-ink"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.5} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
@@ -863,11 +897,23 @@ export function WorkspaceView({
           )}
         </div>
       </div>
+      )}
 
       {/* Center Conversation Column */}
       <div className="flex min-w-0 flex-1 flex-col bg-canvas">
         <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-2">
           <div className="flex min-w-0 items-center gap-1.5">
+            {threadsPaneCollapsed && (
+              <button
+                type="button"
+                onClick={toggleThreadsPane}
+                aria-label={tr("Open threads panel", "스레드 목록 열기")}
+                title={tr("Open threads panel", "스레드 목록 열기")}
+                className="mr-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-card text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
+              </button>
+            )}
             {projects.length > 0 && (
               <>
                 <div className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-card px-2 py-0.5">

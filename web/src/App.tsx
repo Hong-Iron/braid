@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sidebar, type NavTab } from "./components/Sidebar";
+import { CollapsedTopStrip, Sidebar, type NavTab } from "./components/Sidebar";
 import { FileViewerProvider } from "./components/FileViewerModal";
 import { HomeView } from "./views/HomeView";
 import { WorkspaceView } from "./views/WorkspaceView";
@@ -42,6 +42,13 @@ const TAB_KEYS: NavTab[] = [
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("home");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("braid_sidebar_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -174,10 +181,27 @@ export function App() {
     return () => mq.removeEventListener("change", listener);
   }, [settings]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl + 1..9, 0, and Cmd/Ctrl + , (Settings)
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("braid_sidebar_collapsed", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Global keyboard shortcuts: Cmd/Ctrl + B (Sidebar), 1..9, 0, and Cmd/Ctrl + , (Settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        if (e.key.toLowerCase() === "b") {
+          e.preventDefault();
+          toggleSidebar();
+          return;
+        }
         if (e.key === ",") {
           e.preventDefault();
           setActiveTab("settings");
@@ -192,7 +216,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [toggleSidebar]);
 
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     const seq = ++saveSeqRef.current;
@@ -261,22 +285,39 @@ export function App() {
           data-fmt={`${settings.useCommas}-${settings.compactTokens}-${settings.language}`}
           className="flex h-screen w-screen overflow-hidden bg-canvas text-ink"
         >
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        projects={projects}
-        selectedProjectId={selectedProject?.id ?? ""}
-        onSelectProject={setSelectedProjectId}
-        harnesses={harnesses}
-        wsConnected={connected}
-        todaySavedUsd={todaySavedUsd}
-        quota={quota}
-        quotaLoading={quotaLoading}
-        onRefreshQuota={() => loadQuota(true)}
-        onQuotaUpdated={setQuota}
-      />
+      {!sidebarCollapsed && (
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          projects={projects}
+          selectedProjectId={selectedProject?.id ?? ""}
+          onSelectProject={setSelectedProjectId}
+          harnesses={harnesses}
+          wsConnected={connected}
+          todaySavedUsd={todaySavedUsd}
+          quota={quota}
+          quotaLoading={quotaLoading}
+          onRefreshQuota={() => loadQuota(true)}
+          onQuotaUpdated={setQuota}
+          onCollapse={toggleSidebar}
+        />
+      )}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+        {sidebarCollapsed && (
+          <CollapsedTopStrip
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            projects={projects}
+            selectedProjectId={selectedProject?.id ?? ""}
+            onSelectProject={setSelectedProjectId}
+            wsConnected={connected}
+            todaySavedUsd={todaySavedUsd}
+            quota={quota}
+            onExpand={toggleSidebar}
+          />
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {activeTab === "home" && (
           <HomeView
             project={selectedProject}
@@ -368,6 +409,7 @@ export function App() {
             onReset={handleResetSettings}
           />
         )}
+        </div>
         </main>
         </div>
       </FileViewerProvider>
