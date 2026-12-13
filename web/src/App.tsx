@@ -1,18 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { CollapsedTopStrip, Sidebar, type NavTab } from "./components/Sidebar";
 import { ResizeHandle, useResizableSize } from "./components/ResizeHandle";
 import { FileViewerProvider } from "./components/FileViewerModal";
-import { HomeView } from "./views/HomeView";
-import { WorkspaceView } from "./views/WorkspaceView";
-import { TasksView } from "./views/TasksView";
-import { SchedulerView } from "./views/SchedulerView";
-import { TelemetryView } from "./views/TelemetryView";
-import { RoutingView } from "./views/RoutingView";
-import { SessionsView } from "./views/SessionsView";
-import { SkillsView } from "./views/SkillsView";
-import { KnowledgeView } from "./views/KnowledgeView";
-import { ProjectsMcpView } from "./views/ProjectsMcpView";
-import { SettingsView } from "./views/SettingsView";
 import { api, useBraidStream } from "./lib/api";
 import { applyAppSettings, loadCachedSettings } from "./lib/theme";
 import { I18nProvider } from "./lib/i18n";
@@ -27,6 +16,19 @@ import type {
   StreamEvent,
   TelemetryOverview,
 } from "./types";
+
+const HomeView = lazy(() => import("./views/HomeView").then((m) => ({ default: m.HomeView })));
+const WorkspaceView = lazy(() => import("./views/WorkspaceView").then((m) => ({ default: m.WorkspaceView })));
+const TasksView = lazy(() => import("./views/TasksView").then((m) => ({ default: m.TasksView })));
+const SchedulerView = lazy(() => import("./views/SchedulerView").then((m) => ({ default: m.SchedulerView })));
+const TelemetryView = lazy(() => import("./views/TelemetryView").then((m) => ({ default: m.TelemetryView })));
+const RoutingView = lazy(() => import("./views/RoutingView").then((m) => ({ default: m.RoutingView })));
+const SessionsView = lazy(() => import("./views/SessionsView").then((m) => ({ default: m.SessionsView })));
+const SkillsView = lazy(() => import("./views/SkillsView").then((m) => ({ default: m.SkillsView })));
+const KnowledgeView = lazy(() => import("./views/KnowledgeView").then((m) => ({ default: m.KnowledgeView })));
+const ProjectsMcpView = lazy(() => import("./views/ProjectsMcpView").then((m) => ({ default: m.ProjectsMcpView })));
+const SettingsView = lazy(() => import("./views/SettingsView").then((m) => ({ default: m.SettingsView })));
+
 
 const TAB_KEYS: NavTab[] = [
   "home",
@@ -334,6 +336,7 @@ export function App() {
           />
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
         {activeTab === "home" && (
           <HomeView
             project={selectedProject}
@@ -425,6 +428,7 @@ export function App() {
             onReset={handleResetSettings}
           />
         )}
+        </Suspense>
         </div>
         </main>
         </div>

@@ -19,7 +19,8 @@
 ## 표준 검증 CLI 명령어
 
 ```bash
-npm run verify              # 4단계 전체 신뢰 피라미드 검증 + 증거 아티팩트 생성 (.braid/evidence/)
+npm run typecheck           # server · web · tests 전체 strict TypeScript 타입 검사
+npm run verify              # 타입 검사 + 4단계 전체 신뢰 피라미드 검증 + 증거 아티팩트 생성 (.braid/evidence/)
 npm run verify:arch         # 1단계: 결정론적 디렉터리 경계 · 도피성 주석 · any · 보안 · 테마 정적 린트
 npm run verify:feature-map  # 2단계: docs/feature-map.yaml 내 모든 경로 실존 여부 드리프트 검증
 npm run verify:pbt          # 3단계: fast-check 속성 기반 테스트 (PBT 불변조건 무작위 탐색)

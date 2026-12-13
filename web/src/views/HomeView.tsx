@@ -783,7 +783,7 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
                   <span key={h} className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                     <span
                       className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: HARNESS_META[h].dot }}
+                      style={{ backgroundColor: HARNESS_META[h].dotColor }}
                     />
                     <span className="text-ink-2">{HARNESS_META[h].label}</span>
                     <span>{formatNumber(harnessTotals[h])}</span>
