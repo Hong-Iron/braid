@@ -238,6 +238,7 @@ export function ProjectRolesEditor({
                 {tr("Role Name", "역할 이름")}
               </label>
               <input
+                aria-label={tr("Role Name", "역할 이름")}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 placeholder={tr(
@@ -253,6 +254,7 @@ export function ProjectRolesEditor({
                 {tr("Linked Purpose (auto-routing match)", "연결 목적 (자동 라우팅 매칭)")}
               </label>
               <select
+                aria-label={tr("Linked Purpose (auto-routing match)", "연결 목적 (자동 라우팅 매칭)")}
                 value={draft.purpose}
                 onChange={(e) => setDraft({ ...draft, purpose: e.target.value as TaskPurpose })}
                 className="surface-input h-9 w-full px-2.5"
@@ -270,6 +272,7 @@ export function ProjectRolesEditor({
                 {tr("Summary", "역할 요약 설명")}
               </label>
               <input
+                aria-label={tr("Summary", "역할 요약 설명")}
                 value={draft.description}
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 placeholder={tr("Scope of responsibility for this role", "이 역할이 담당하는 책임 범위")}
@@ -284,6 +287,7 @@ export function ProjectRolesEditor({
                 {tr("Primary Harness", "1차 하네스")}
               </label>
               <select
+                aria-label={tr("Primary Harness", "1차 하네스")}
                 value={draft.harness}
                 onChange={(e) => {
                   const nextH = e.target.value as HarnessId;
@@ -308,6 +312,7 @@ export function ProjectRolesEditor({
                 {tr("Primary Model", "1차 할당 모델")}
               </label>
               <ModelSelect
+                aria-label={tr("Primary Model", "1차 할당 모델")}
                 harness={draft.harness}
                 harnesses={harnesses}
                 value={draft.model}
@@ -321,6 +326,7 @@ export function ProjectRolesEditor({
                 {tr("Reasoning Effort", "추론 강도 (Effort)")}
               </label>
               <select
+                aria-label={tr("Reasoning Effort", "추론 강도 (Effort)")}
                 value={draft.effort}
                 onChange={(e) => setDraft({ ...draft, effort: e.target.value as EffortLevel })}
                 className="surface-input h-9 w-full px-2.5"
@@ -338,6 +344,7 @@ export function ProjectRolesEditor({
                 {tr("Fallback Harness", "폴백 하네스")}
               </label>
               <select
+                aria-label={tr("Fallback Harness", "폴백 하네스")}
                 value={draft.fallbackHarness}
                 onChange={(e) => {
                   const nextH = e.target.value as HarnessId;
@@ -362,6 +369,7 @@ export function ProjectRolesEditor({
                 {tr("Max / Run (USD)", "1회 한도 (USD)")}
               </label>
               <input
+                aria-label={tr("Max / Run (USD)", "1회 한도 (USD)")}
                 type="number"
                 step="0.25"
                 min="0"
@@ -378,6 +386,7 @@ export function ProjectRolesEditor({
                 {tr("Fallback Model", "폴백 모델")}
               </label>
               <ModelSelect
+                aria-label={tr("Fallback Model", "폴백 모델")}
                 harness={draft.fallbackHarness}
                 harnesses={harnesses}
                 value={draft.fallbackModel}
@@ -394,6 +403,7 @@ export function ProjectRolesEditor({
                 )}
               </label>
               <textarea
+                aria-label={tr("Role System Prompt", "역할 전용 시스템 지침")}
                 rows={2}
                 value={draft.systemPrompt}
                 onChange={(e) => setDraft({ ...draft, systemPrompt: e.target.value })}

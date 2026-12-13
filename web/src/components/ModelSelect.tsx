@@ -49,6 +49,8 @@ interface ModelSelectProps {
   emptyLabel?: string;
   className?: string;
   placeholder?: string;
+  /** Accessible name for the control; defaults to "Model". */
+  "aria-label"?: string;
 }
 
 const MODEL_GROUP_EN: Record<string, string> = {
@@ -108,11 +110,13 @@ export function ModelSelect({
   emptyLabel,
   className = "h-8 w-44",
   placeholder,
+  "aria-label": ariaLabel,
 }: ModelSelectProps) {
   const { tr, isEn } = useI18n();
   const [customMode, setCustomMode] = useState(false);
   const resolvedEmptyLabel = emptyLabel ?? tr("Default Model", "기본 모델");
   const resolvedPlaceholder = placeholder ?? tr("Enter model ID", "모델 ID 입력");
+  const resolvedAriaLabel = ariaLabel ?? tr("Model", "모델");
 
   // Exit custom text mode whenever the user switches harness
   useEffect(() => {
@@ -147,6 +151,7 @@ export function ModelSelect({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={resolvedPlaceholder}
+          aria-label={resolvedAriaLabel}
           className="surface-input h-full min-w-0 flex-1 px-2 font-mono text-[12px]"
         />
         <button
@@ -154,6 +159,7 @@ export function ModelSelect({
           onClick={() => setCustomMode(false)}
           className="btn-secondary flex h-full w-7 shrink-0 items-center justify-center"
           title={tr("Back to model list", "모델 목록으로 돌아가기")}
+          aria-label={tr("Back to model list", "모델 목록으로 돌아가기")}
         >
           <List className="h-3.5 w-3.5 text-ink-3" strokeWidth={1.5} />
         </button>
@@ -172,6 +178,7 @@ export function ModelSelect({
         onChange(e.target.value);
       }}
       title={value || resolvedEmptyLabel}
+      aria-label={resolvedAriaLabel}
       className={`surface-input truncate px-2 font-mono text-[12px] ${className}`}
     >
       {allowEmpty && <option value="">{resolvedEmptyLabel}</option>}

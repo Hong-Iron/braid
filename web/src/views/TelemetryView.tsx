@@ -336,6 +336,11 @@ export function TelemetryView() {
                             type="number"
                             step="1"
                             min="0"
+                            aria-label={`${
+                              b.scope === "global"
+                                ? tr("Global", "전체")
+                                : HARNESS_META[b.scope as HarnessId]?.label ?? b.scope
+                            }: ${tr("Daily USD limit", "일일 USD 한도")}`}
                             defaultValue={b.dailyUsdLimit}
                             onBlur={(e) => {
                               const v = Number(e.target.value);

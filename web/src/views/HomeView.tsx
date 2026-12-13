@@ -173,18 +173,20 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
     return map;
   }, [projects]);
 
+  // Only depend on the project when the view is scoped to it; otherwise the initial
+  // project load would trigger a second, identical fetch of the whole dashboard.
+  const scopedProjectId = scope === "project" ? project?.id : undefined;
   const loadData = useCallback(
     async (forceRefresh = false) => {
       if (forceRefresh) setRefreshing(true);
       try {
-        const projQuery =
-          scope === "project" && project?.id ? `&projectId=${encodeURIComponent(project.id)}` : "";
+        const projQuery = scopedProjectId ? `&projectId=${encodeURIComponent(scopedProjectId)}` : "";
         const [actRes, todoRes, schedRes] = await Promise.all([
           api<ActivityHeatmapResponse>(
             `/api/home/activity?days=${rangeDays}${projQuery}${forceRefresh ? "&refresh=1" : ""}`
           ),
           api<TodoItem[]>(
-            `/api/todos?scope=${scope}${scope === "project" && project?.id ? `&projectId=${encodeURIComponent(project.id)}` : ""}`
+            `/api/todos?scope=${scope}${projQuery}`
           ),
           api<{ schedules: ScheduleItem[] }>("/api/schedules").catch(() => ({ schedules: [] })),
         ]);
@@ -198,7 +200,7 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
         setRefreshing(false);
       }
     },
-    [scope, project?.id, rangeDays]
+    [scope, scopedProjectId, rangeDays]
   );
 
   useEffect(() => {
@@ -325,6 +327,10 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
     () => schedules.filter((s) => scheduleRunsOnDate(s, selectedDate)),
     [schedules, selectedDate]
   );
+
+  // Until the first load finishes, show a dash instead of misleading zeros.
+  const statsPending = loading && !activity;
+  const statValue = (formatted: string) => (statsPending ? "—" : formatted);
 
   // TODO summary stats
   const openTodoCount = useMemo(() => todos.filter((t) => !t.completed).length, [todos]);
@@ -573,10 +579,10 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-ink">
-                  {formatNumber(activity?.totalContributions ?? 0)}
+                  {statValue(formatNumber(activity?.totalContributions ?? 0))}
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-3">
-                  {formatNumber(activity?.activeDays ?? 0)} {tr("active days", "활동일")}
+                  {statValue(formatNumber(activity?.activeDays ?? 0))} {tr("active days", "활동일")}
                 </span>
               </div>
             </div>
@@ -588,13 +594,13 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-ink">
-                  {formatNumber(activity?.currentStreak ?? 0)}
+                  {statValue(formatNumber(activity?.currentStreak ?? 0))}
                   <span className="ml-1 text-[12.5px] font-normal text-ink-3">
                     {tr("days", "일")}
                   </span>
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-3">
-                  {tr("Best", "최장")} {formatNumber(activity?.longestStreak ?? 0)}
+                  {tr("Best", "최장")} {statValue(formatNumber(activity?.longestStreak ?? 0))}
                   {tr("d", "일")}
                 </span>
               </div>
@@ -607,13 +613,13 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-ink">
-                  {formatNumber(openTodoCount)}
+                  {statValue(formatNumber(openTodoCount))}
                   <span className="ml-1 text-[12px] font-normal text-ink-3">
                     {tr("open", "남음")}
                   </span>
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-accent">
-                  {formatNumber(completedTodoCount)} {tr("done", "완료")} ({completionPct}%)
+                  {statValue(formatNumber(completedTodoCount))} {tr("done", "완료")} ({statValue(String(completionPct))}%)
                 </span>
               </div>
             </div>
@@ -624,10 +630,10 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-accent">
-                  {formatUsdFixed(activity?.totalSavedUsd ?? 0)}
+                  {statValue(formatUsdFixed(activity?.totalSavedUsd ?? 0))}
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-3">
-                  {formatTokens(activity?.totalTokens ?? 0)} tok
+                  {statValue(formatTokens(activity?.totalTokens ?? 0))} tok
                 </span>
               </div>
             </div>

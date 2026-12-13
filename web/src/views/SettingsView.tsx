@@ -420,6 +420,7 @@ export function SettingsView({
               {tr("Default Harness", "기본 실행 하네스")}
             </label>
             <select
+              aria-label={tr("Default Harness", "기본 실행 하네스")}
               value={settings.defaultHarness}
               onChange={(e) => void patch({ defaultHarness: e.target.value as HarnessId | "auto" })}
               className="surface-input h-9 w-full px-3"
@@ -438,6 +439,7 @@ export function SettingsView({
               {tr("Default Permission Mode", "기본 권한 모드")}
             </label>
             <select
+              aria-label={tr("Default Permission Mode", "기본 권한 모드")}
               value={settings.defaultPermissionMode}
               onChange={(e) =>
                 void patch({ defaultPermissionMode: e.target.value as PermissionMode })
@@ -456,6 +458,7 @@ export function SettingsView({
               {tr("Default Effort Level", "기본 추론 강도 (Effort)")}
             </label>
             <select
+              aria-label={tr("Default Effort Level", "기본 추론 강도 (Effort)")}
               value={settings.defaultEffort}
               onChange={(e) => void patch({ defaultEffort: e.target.value as EffortLevel })}
               className="surface-input h-9 w-full px-3"
@@ -475,6 +478,7 @@ export function SettingsView({
               {tr("Default 5h Renewal Interval (min)", "기본 5시간 리뉴얼 주기 (분)")}
             </label>
             <input
+              aria-label={tr("Default 5h Renewal Interval (min)", "기본 5시간 리뉴얼 주기 (분)")}
               type="number"
               min={15}
               max={1440}
@@ -488,6 +492,7 @@ export function SettingsView({
               {tr("Default Active Start Time", "기본 활동 시작 시각")}
             </label>
             <input
+              aria-label={tr("Default Active Start Time", "기본 활동 시작 시각")}
               type="time"
               value={settings.defaultActiveStart}
               onChange={(e) => void patch({ defaultActiveStart: e.target.value })}
@@ -499,6 +504,7 @@ export function SettingsView({
               {tr("Default Active End Time", "기본 활동 종료 시각")}
             </label>
             <input
+              aria-label={tr("Default Active End Time", "기본 활동 종료 시각")}
               type="time"
               value={settings.defaultActiveEnd}
               onChange={(e) => void patch({ defaultActiveEnd: e.target.value })}

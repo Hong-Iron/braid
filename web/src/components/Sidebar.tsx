@@ -123,23 +123,26 @@ export function Sidebar({
       className="flex h-full shrink-0 flex-col border-r border-line bg-deep"
     >
       <div className="flex h-14 items-center justify-between border-b border-line px-3.5">
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
           <BraidMark />
-          <div className="leading-none">
+          <div className="min-w-0 leading-none">
             <div className="text-[15px] font-semibold text-ink">Braid</div>
-            <div className="mt-1 font-mono text-[11px] text-ink-3">4-engine cockpit</div>
+            <div className="mt-1 truncate whitespace-nowrap font-mono text-[11px] text-ink-3">4-engine cockpit</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setLanguage(lang === "en" ? "ko" : "en")}
             title={tr("Switch language (EN / 한국어)", "언어 전환 (English / 한국어)")}
-            className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+            aria-label={tr("Switch language to Korean", "언어를 영어로 전환")}
+            className="shrink-0 whitespace-nowrap rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
           >
             {lang === "en" ? "EN" : "KO"}
           </button>
           <span
+            role="status"
+            aria-label={wsConnected ? tr("Stream connected", "스트림 연결됨") : tr("Reconnecting", "재연결 대기")}
             title={wsConnected ? tr("Stream connected", "스트림 연결됨") : tr("Reconnecting", "재연결 대기")}
             className="flex items-center justify-center px-0.5 text-[11px] text-ink-3"
           >
@@ -161,8 +164,11 @@ export function Sidebar({
       </div>
 
       <div className="border-b border-line px-4 py-3">
-        <label className="mb-1.5 block text-[12px] text-ink-3">{tr("Project", "프로젝트")}</label>
+        <label htmlFor="sidebar-project-select" className="mb-1.5 block text-[12px] text-ink-3">
+          {tr("Project", "프로젝트")}
+        </label>
         <select
+          id="sidebar-project-select"
           value={selectedProjectId}
           onChange={(e) => onSelectProject(e.target.value)}
           className="surface-input h-9 w-full px-2.5 text-[13px]"
@@ -182,6 +188,8 @@ export function Sidebar({
           return (
             <button
               key={item.id}
+              type="button"
+              aria-current={active ? "page" : undefined}
               onClick={() => onSelectTab(item.id)}
               className={`flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors duration-150 ${
                 active

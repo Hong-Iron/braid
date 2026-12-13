@@ -219,9 +219,21 @@
     text-overflow: ellipsis;
   }
 
+  /* Keyboard focus must be clearly visible on every theme (WCAG 2.4.7). */
   :focus-visible {
-    outline: 1.5px solid var(--border-strong);
-    outline-offset: 1px;
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
@@ -280,6 +292,10 @@
 .surface-input:focus {
   border-color: var(--border-strong);
   outline: none;
+}
+.surface-input:focus-visible {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 1px var(--accent-color);
 }
 
 .keycap {

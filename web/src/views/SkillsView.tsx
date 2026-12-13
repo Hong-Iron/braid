@@ -638,6 +638,7 @@ export function SkillsView({ project, skills, onReloadSkills }: SkillsViewProps)
                     {tr("Skill Name", "스킬 이름")}
                   </label>
                   <input
+                    aria-label={tr("Skill Name", "스킬 이름")}
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder={tr("e.g. PR Diff Reviewer", "예: PR Diff 리뷰어")}
@@ -649,6 +650,7 @@ export function SkillsView({ project, skills, onReloadSkills }: SkillsViewProps)
                     {tr("Slash Slug (ASCII)", "슬래시 슬러그 (영문)")}
                   </label>
                   <input
+                    aria-label={tr("Slash Slug (ASCII)", "슬래시 슬러그 (영문)")}
                     value={newSlug}
                     onChange={(e) => setNewSlug(e.target.value)}
                     placeholder="pr-diff-reviewer"
@@ -663,6 +665,7 @@ export function SkillsView({ project, skills, onReloadSkills }: SkillsViewProps)
                     {tr("Category", "카테고리")}
                   </label>
                   <select
+                    aria-label={tr("Category", "카테고리")}
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value as SkillCategory)}
                     className="surface-input h-9 w-full px-2.5"
@@ -713,6 +716,7 @@ export function SkillsView({ project, skills, onReloadSkills }: SkillsViewProps)
                   {tr("Summary", "요약 설명")}
                 </label>
                 <input
+                  aria-label={tr("Summary", "요약 설명")}
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}
                   placeholder={tr(
@@ -728,6 +732,7 @@ export function SkillsView({ project, skills, onReloadSkills }: SkillsViewProps)
                   {tr("Skill Instructions (Markdown)", "스킬 지침 (Markdown)")}
                 </label>
                 <textarea
+                  aria-label={tr("Skill Instructions (Markdown)", "스킬 지침 (Markdown)")}
                   rows={6}
                   value={newInstructions}
                   onChange={(e) => setNewInstructions(e.target.value)}

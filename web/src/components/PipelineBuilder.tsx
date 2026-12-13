@@ -430,6 +430,7 @@ export function PipelineBuilder({
                 {tr("Pipeline Name", "파이프라인 이름")}
               </label>
               <input
+                aria-label={tr("Pipeline Name", "파이프라인 이름")}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 placeholder={tr(
@@ -445,6 +446,7 @@ export function PipelineBuilder({
                 {tr("Scope", "적용 범위")}
               </label>
               <select
+                aria-label={tr("Scope", "적용 범위")}
                 value={draft.scope}
                 onChange={(e) =>
                   setDraft({ ...draft, scope: e.target.value as "project" | "global" })
@@ -465,6 +467,7 @@ export function PipelineBuilder({
                 {tr("Description", "설명")}
               </label>
               <input
+                aria-label={tr("Description", "설명")}
                 value={draft.description}
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 placeholder={tr(
@@ -602,6 +605,7 @@ export function PipelineBuilder({
                       {tr("Harness", "하네스")}
                     </label>
                     <select
+                      aria-label={tr("Harness", "하네스")}
                       value={st.harness}
                       onChange={(e) => {
                         const nextH = e.target.value as HarnessId;
@@ -625,6 +629,7 @@ export function PipelineBuilder({
                       {tr("Assigned Model", "할당 모델")}
                     </label>
                     <ModelSelect
+                      aria-label={tr("Assigned Model", "할당 모델")}
                       harness={st.harness}
                       harnesses={harnesses}
                       value={st.model}
@@ -636,6 +641,7 @@ export function PipelineBuilder({
                   <div>
                     <label className="mb-1 block text-[11px] text-ink-3">Effort</label>
                     <select
+                      aria-label="Effort"
                       value={st.effort}
                       onChange={(e) =>
                         updateStage(idx, { effort: e.target.value as EffortLevel })
@@ -655,6 +661,7 @@ export function PipelineBuilder({
                       {tr("Purpose", "목적")}
                     </label>
                     <select
+                      aria-label={tr("Purpose", "목적")}
                       value={st.purpose}
                       onChange={(e) =>
                         updateStage(idx, { purpose: e.target.value as TaskPurpose })
