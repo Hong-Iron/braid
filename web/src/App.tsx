@@ -72,7 +72,17 @@ export function App() {
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const saveSeqRef = useRef(0);
 
+  // Every stream event goes to subscribers synchronously, in order. `lastEvent` alone
+  // can drop events: two WebSocket messages may land before React re-renders.
+  const streamListenersRef = useRef(new Set<(ev: StreamEvent) => void>());
+  const subscribeStream = useCallback((fn: (ev: StreamEvent) => void) => {
+    streamListenersRef.current.add(fn);
+    return () => {
+      streamListenersRef.current.delete(fn);
+    };
+  }, []);
   const handleWsEvent = useCallback((ev: StreamEvent) => {
+    for (const fn of streamListenersRef.current) fn(ev);
     setLastEvent(ev);
   }, []);
 
@@ -343,7 +353,7 @@ export function App() {
             activeThreadId={activeThreadId}
             onSelectThread={setActiveThreadId}
             onReloadSkills={() => loadProjectConfig(selectedProject?.id)}
-            lastEvent={lastEvent}
+            subscribeStream={subscribeStream}
             settings={settings}
           />
         )}

@@ -49,7 +49,13 @@ function createWindow(): void {
     title: "Braid",
     backgroundColor: "#0b0b0c",
     show: false,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      // The Workspace's Browser panel renders pages in a <webview>.
+      webviewTag: true,
+    },
   });
   mainWindow = win;
   win.once("ready-to-show", () => win.show());
@@ -69,6 +75,25 @@ function createWindow(): void {
     if (isAppUrl(url)) return;
     event.preventDefault();
     if (/^https?:/i.test(url)) void shell.openExternal(url);
+  });
+
+  // Browser-panel pages get no Node, no preload, and only http(s) URLs.
+  win.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    delete (webPreferences as { preload?: string }).preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    if (!/^https?:/i.test(params.src || "")) event.preventDefault();
+  });
+  win.webContents.on("did-attach-webview", (_event, guest) => {
+    // Pop-ups from a page open in the default browser rather than new Braid windows.
+    guest.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/i.test(url)) void shell.openExternal(url);
+      return { action: "deny" };
+    });
+    guest.on("will-navigate", (event, url) => {
+      if (!/^https?:/i.test(url)) event.preventDefault();
+    });
   });
 
   void win.loadURL(appUrl);

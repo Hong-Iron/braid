@@ -2,13 +2,16 @@ import type { OrchestratorDB } from "../db.js";
 import type { AdapterRegistry } from "../adapters/index.js";
 import type {
   EffortLevel,
+  HandoffMetadata,
   HarnessId,
+  PipelineStage,
+  ProjectRole,
   PermissionMode,
   StreamEvent,
   TaskPurpose,
   ToolCallItem,
 } from "../types.js";
-import { SmartRouter, estimateCostUsd } from "./router.js";
+import { SmartRouter, estimateCostUsd, estimateTextTokens } from "./router.js";
 import { HandoffService } from "./handoff.js";
 import { createIsolatedWorktree, inspectProjectGit } from "./git.js";
 import { ConnectorService } from "./connectors.js";
@@ -19,6 +22,62 @@ import { execQuick, resolveBinary } from "../adapters/base.js";
 import { computeNextRunForSchedule } from "./scheduler.js";
 
 export type EventBroadcaster = (event: StreamEvent) => void;
+
+/** Settings a pipeline stage runs with: its linked role's current ones, else its own. */
+export function resolveStageSettings(
+  stage: Pick<PipelineStage, "harness" | "model" | "effort" | "purpose">,
+  role: Pick<ProjectRole, "harness" | "model" | "effort" | "purpose"> | null
+): { harness: HarnessId; model: string; effort: EffortLevel; purpose: TaskPurpose } {
+  if (role) {
+    return {
+      harness: role.harness || stage.harness || "hermes",
+      model: role.model || (role.harness === stage.harness ? stage.model : "") || "",
+      effort: role.effort || stage.effort || "medium",
+      purpose: role.purpose || stage.purpose || "code",
+    };
+  }
+  return {
+    harness: stage.harness || "hermes",
+    model: stage.model || "",
+    effort: stage.effort || "medium",
+    purpose: stage.purpose || "code",
+  };
+}
+
+const RAW_STAGE_HANDOFF_MAX_CHARS = 24_000;
+
+/** Passes the previous pipeline stage's output on unchanged (capped) when compression is off. */
+export function buildRawStageHandoff(params: {
+  fromHarness: HarnessId;
+  toHarness: HarnessId;
+  toModel?: string;
+  previousStageName: string;
+  previousOutput: string;
+}): HandoffMetadata {
+  const output = params.previousOutput.trim() || "(the previous stage produced no text output)";
+  const clipped =
+    output.length > RAW_STAGE_HANDOFF_MAX_CHARS
+      ? `${output.slice(0, RAW_STAGE_HANDOFF_MAX_CHARS)}\n…[truncated ${output.length - RAW_STAGE_HANDOFF_MAX_CHARS} chars]`
+      : output;
+  const packet = [
+    `# Previous pipeline stage${params.previousStageName ? `: ${params.previousStageName}` : ""} (${params.fromHarness})`,
+    "Its full output follows. Continue from it.",
+    "",
+    clipped,
+  ].join("\n");
+  const tokens = estimateTextTokens(packet);
+  return {
+    fromHarness: params.fromHarness,
+    toHarness: params.toHarness,
+    toModel: params.toModel,
+    compressor: "raw",
+    rawEstimatedTokens: tokens,
+    compressedTokens: tokens,
+    tokensSaved: 0,
+    packet,
+    touchedFiles: [],
+  };
+}
 
 export class ExecutionRunner {
   private readonly activeControllers = new Map<string, AbortController>();
@@ -644,11 +703,12 @@ export class ExecutionRunner {
       }
 
       // Resolve linked project role (if stage references a custom ProjectRole)
+      // A stage linked to a role follows the role's current settings: the stage only
+      // keeps a copy from when it was linked, and later role edits must take effect.
+      // (Changing a stage's harness/model in the builder unlinks it.)
       const linkedRole = stage.roleId ? this.db.getProjectRole(stage.roleId) : null;
-      const stageHarness = stage.harness || linkedRole?.harness || "hermes";
-      const stageModel = stage.model || linkedRole?.model || "";
-      const stageEffort = stage.effort || linkedRole?.effort || "medium";
-      const stagePurpose = stage.purpose || linkedRole?.purpose || "code";
+      const { harness: stageHarness, model: stageModel, effort: stageEffort, purpose: stagePurpose } =
+        resolveStageSettings(stage, linkedRole);
 
       // Resolve availability/fallback for this stage
       const route = await this.router.resolveRoute({
@@ -673,16 +733,27 @@ export class ExecutionRunner {
       });
 
       let handoffSystemAppend: string | null = null;
-      if (prevHarness && stage.compressHandoff) {
-        const hMeta = await this.handoff.buildHandoffPacket({
-          threadId: thread.id,
-          projectPath: thread.worktreePath || project.path,
-          fromHarness: prevHarness,
-          toHarness: route.harness,
-          toModel: route.model,
-          useHermesCompressor: false, // keep multi-stage pipeline snappy
-          extraInstruction: `Pipeline stage ${i + 1}/${pipeline.stages.length}: ${stage.name}`,
-        });
+      if (prevHarness) {
+        // Every stage after the first hears from the one before it: a compressed packet,
+        // or (with stage compression off) the previous stage's output as-is. Without
+        // this, an uncompressed stage ran on the original prompt alone.
+        const hMeta = stage.compressHandoff
+          ? await this.handoff.buildHandoffPacket({
+              threadId: thread.id,
+              projectPath: thread.worktreePath || project.path,
+              fromHarness: prevHarness,
+              toHarness: route.harness,
+              toModel: route.model,
+              useHermesCompressor: false, // keep multi-stage pipeline snappy
+              extraInstruction: `Pipeline stage ${i + 1}/${pipeline.stages.length}: ${stage.name}`,
+            })
+          : buildRawStageHandoff({
+              fromHarness: prevHarness,
+              toHarness: route.harness,
+              toModel: route.model,
+              previousStageName: pipeline.stages[i - 1]?.name ?? "",
+              previousOutput: prevOutput,
+            });
         const hMsg = this.db.createMessage({
           threadId: thread.id,
           role: "handoff",

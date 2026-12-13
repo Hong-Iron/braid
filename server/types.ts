@@ -103,7 +103,8 @@ export interface HandoffMetadata {
   toHarness: HarnessId;
   fromModel?: string;
   toModel?: string;
-  compressor: "hermes-local" | "deterministic";
+  /** "raw": the previous pipeline stage's output passed on as-is (stage compression off). */
+  compressor: "hermes-local" | "deterministic" | "raw";
   rawEstimatedTokens: number;
   compressedTokens: number;
   tokensSaved: number;

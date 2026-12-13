@@ -2,10 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FolderPathInput, folderBaseName } from "../components/FolderPathInput";
 import {
   ArrowRightLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Eye,
   FolderGit2,
+  Globe,
+  Image as ImageIcon,
   GitBranch,
   GitMerge,
   Loader2,
@@ -16,8 +21,10 @@ import {
   Plus,
   Send,
   Square,
+  SquareTerminal,
   Trash2,
   X,
+  XCircle,
 } from "lucide-react";
 import type {
   AppSettings,
@@ -55,6 +62,11 @@ import { HandoffCard } from "../components/HandoffCard";
 import { SessionInspectorDrawer } from "../components/SessionInspectorDrawer";
 import { ModelSelect, pickDefaultModelForHarness } from "../components/ModelSelect";
 import { ResizeHandle, useResizableSize } from "../components/ResizeHandle";
+import { MediaThumbs } from "../components/MediaThumbs";
+import { TerminalPane } from "../components/panes/TerminalPane";
+import { BrowserPane } from "../components/panes/BrowserPane";
+import { PreviewPane } from "../components/panes/PreviewPane";
+import { findMessageMedia } from "../lib/media";
 
 interface SubSessionSummary extends UnifiedThread {
   running?: boolean;
@@ -73,7 +85,7 @@ interface WorkspaceViewProps {
   activeThreadId: string | null;
   onSelectThread: (id: string | null) => void;
   onReloadSkills: () => Promise<void>;
-  lastEvent: StreamEvent | null;
+  subscribeStream: (fn: (ev: StreamEvent) => void) => () => void;
   settings: AppSettings;
 }
 
@@ -136,7 +148,7 @@ export function WorkspaceView({
   activeThreadId,
   onSelectThread,
   onReloadSkills,
-  lastEvent,
+  subscribeStream,
   settings,
 }: WorkspaceViewProps) {
   const { tr, isEn } = useI18n();
@@ -170,7 +182,7 @@ export function WorkspaceView({
     "braid_pane_inspector_w",
     304,
     240,
-    560
+    1100
   );
   const [composerHeight, setComposerHeight, resetComposerHeight] = useResizableSize(
     "braid_pane_composer_h",
@@ -189,6 +201,42 @@ export function WorkspaceView({
       }
       return next;
     });
+  };
+
+  const threadMedia = useMemo(
+    () => findMessageMedia(messages.flatMap((m) => m.toolCalls)),
+    [messages]
+  );
+
+  const openPane = (tab: "terminal" | "browser" | "preview") => {
+    setMountedPanes((m) => (m[tab] ? m : { ...m, [tab]: true }));
+    setInspectorTab(tab);
+    if (inspectorCollapsed) {
+      setInspectorCollapsed(false);
+      try {
+        window.localStorage.setItem("braid_inspector_collapsed", "0");
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
+  const openPreview = (path: string) => {
+    setPreviewPath(path);
+    openPane("preview");
+  };
+
+  const toggleExpandAllProcess = () => {
+    setExpandAllProcess((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("braid_expand_process", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    setProcessOpen({});
   };
 
   const toggleInspectorPane = () => {
@@ -228,7 +276,21 @@ export function WorkspaceView({
   } | null>(null);
 
   // Right inspector & visual deliverable drawer
-  const [inspectorTab, setInspectorTab] = useState<"subs" | "context" | "diff" | "tokens">("subs");
+  const [inspectorTab, setInspectorTab] = useState<
+    "subs" | "context" | "diff" | "tokens" | "terminal" | "browser" | "preview"
+  >("subs");
+  // Tool panes stay mounted once opened, so terminal history and the page survive tab switches.
+  const [mountedPanes, setMountedPanes] = useState<Record<string, boolean>>({});
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  // Agent steps (reasoning + tool calls) collapse once a reply is finished.
+  const [processOpen, setProcessOpen] = useState<Record<string, boolean>>({});
+  const [expandAllProcess, setExpandAllProcess] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("braid_expand_process") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [inspectTarget, setInspectTarget] = useState<{
     source: NativeSessionSummary["source"];
     id: string;
@@ -362,8 +424,8 @@ export function WorkspaceView({
     }
   }, [activeThreadId]);
 
-  useEffect(() => {
-    if (!lastEvent || !activeThreadId) return;
+  const handleStreamEvent = (lastEvent: StreamEvent) => {
+    if (!activeThreadId) return;
 
     // Refresh sub-session list when any child sub-session starts or finishes
     if (
@@ -466,10 +528,24 @@ export function WorkspaceView({
         setIsRunning(false);
         setPipelineStage(null);
       }
+      if (lastEvent.type !== "handoff" && lastEvent.messageId) {
+        // Mark the message finished right away; the reload below fills in the rest.
+        const finished = lastEvent.messageId;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === finished && m.status === "streaming"
+              ? { ...m, status: lastEvent.type === "error" ? "error" : "done" }
+              : m
+          )
+        );
+      }
       void loadThreadDetail(activeThreadId);
       void loadThreads();
     }
-  }, [lastEvent]);
+  };
+  const streamHandlerRef = useRef(handleStreamEvent);
+  streamHandlerRef.current = handleStreamEvent;
+  useEffect(() => subscribeStream((ev) => streamHandlerRef.current(ev)), [subscribeStream]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1081,6 +1157,31 @@ export function WorkspaceView({
 
               <button
                 type="button"
+                onClick={toggleExpandAllProcess}
+                aria-pressed={expandAllProcess}
+                title={
+                  expandAllProcess
+                    ? tr("Fold agent steps of finished replies", "완료된 답변의 과정 모두 접기")
+                    : tr("Show agent steps of every reply", "모든 답변의 과정 펼치기")
+                }
+                className={`inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-[12px] transition-colors duration-150 ${
+                  expandAllProcess
+                    ? "border-line-strong bg-raised text-ink"
+                    : "border-line bg-card text-ink-3 hover:text-ink"
+                }`}
+              >
+                {expandAllProcess ? (
+                  <ChevronsDownUp className="h-3.5 w-3.5" strokeWidth={1.5} />
+                ) : (
+                  <ChevronsUpDown className="h-3.5 w-3.5" strokeWidth={1.5} />
+                )}
+                <span className="hidden 2xl:inline">
+                  {expandAllProcess ? tr("Fold steps", "과정 접기") : tr("Show steps", "과정 펼치기")}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={toggleInspectorPane}
                 aria-label={
                   inspectorCollapsed
@@ -1237,6 +1338,16 @@ export function WorkspaceView({
 
               const meta = msg.harness ? HARNESS_META[msg.harness] : HARNESS_META.hermes;
               const thinkOpen = Boolean(expandedThinking[msg.id]);
+              const hasProcess = msg.toolCalls.length > 0 || Boolean(msg.thinking);
+              // Open while working; folded once finished, unless the user chose otherwise.
+              const processExpanded =
+                processOpen[msg.id] ?? (expandAllProcess || msg.status === "streaming");
+              const runningTools = msg.toolCalls.filter((t) => t.status === "running").length;
+              const failedTools = msg.toolCalls.filter(
+                (t) => t.status === "error" || t.isError
+              ).length;
+              const lastTool = msg.toolCalls[msg.toolCalls.length - 1];
+              const media = findMessageMedia(msg.toolCalls);
 
               return (
                 <div key={msg.id} className="space-y-2">
@@ -1251,12 +1362,27 @@ export function WorkspaceView({
                     {msg.model && (
                       <span className="font-mono text-[12px] text-ink-3">{msg.model}</span>
                     )}
-                    {msg.status === "streaming" && (
+                    {msg.status === "streaming" ? (
                       <span className="inline-flex items-center gap-1 text-ink-2">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
                         {tr("Generating...", "응답 생성 중")}
                       </span>
-                    )}
+                    ) : msg.status === "done" ? (
+                      <span className="inline-flex items-center gap-1 text-accent">
+                        <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        {tr("Done", "완료")}
+                      </span>
+                    ) : msg.status === "error" ? (
+                      <span className="inline-flex items-center gap-1 text-negative">
+                        <XCircle className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        {tr("Failed", "실패")}
+                      </span>
+                    ) : msg.status === "cancelled" ? (
+                      <span className="inline-flex items-center gap-1 text-ink-3">
+                        <Square className="h-3 w-3" strokeWidth={1.5} />
+                        {tr("Stopped", "중지됨")}
+                      </span>
+                    ) : null}
                     <div className="ml-auto flex items-center gap-3 font-mono text-[11px] tabular-nums text-ink-3">
                       {(msg.inputTokens > 0 || msg.outputTokens > 0) && (
                         <span>
@@ -1273,41 +1399,86 @@ export function WorkspaceView({
                     </div>
                   </div>
 
-                  {msg.thinking && (
-                    <div className="overflow-hidden rounded-lg border border-line bg-card">
+                  {hasProcess && (
+                    <div className="overflow-hidden rounded-lg border border-line bg-canvas">
                       <button
                         type="button"
-                        onClick={() =>
-                          setExpandedThinking((p) => ({ ...p, [msg.id]: !p[msg.id] }))
-                        }
-                        className="flex h-8 w-full items-center gap-2 px-3 text-[12px] text-ink-2 hover:bg-raised/60"
+                        onClick={() => setProcessOpen((p) => ({ ...p, [msg.id]: !processExpanded }))}
+                        aria-expanded={processExpanded}
+                        className="flex h-8 w-full items-center gap-2 px-3 text-[12px] text-ink-2 hover:bg-card"
                       >
-                        {thinkOpen ? (
+                        {processExpanded ? (
                           <ChevronDown className="h-3.5 w-3.5 text-ink-3" strokeWidth={1.5} />
                         ) : (
                           <ChevronRight className="h-3.5 w-3.5 text-ink-3" strokeWidth={1.5} />
                         )}
+                        {runningTools > 0 ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-2" strokeWidth={1.5} />
+                        ) : failedTools > 0 ? (
+                          <XCircle className="h-3.5 w-3.5 text-negative" strokeWidth={1.5} />
+                        ) : null}
                         <span>
                           {tr(
-                            `Reasoning (${formatNumber(msg.thinking.length)} chars)`,
-                            `추론 과정 (${formatNumber(msg.thinking.length)}자)`
+                            `${msg.toolCalls.length} step${msg.toolCalls.length === 1 ? "" : "s"}${msg.thinking ? " · reasoning" : ""}`,
+                            `과정 ${formatNumber(msg.toolCalls.length)}단계${msg.thinking ? " · 추론" : ""}`
+                          )}
+                          {failedTools > 0 && (
+                            <span className="text-negative">
+                              {tr(` · ${failedTools} failed`, ` · ${formatNumber(failedTools)}개 실패`)}
+                            </span>
                           )}
                         </span>
+                        {!processExpanded && lastTool && (
+                          <span className="min-w-0 flex-1 truncate text-left font-mono text-[11.5px] text-ink-3">
+                            {lastTool.name}
+                          </span>
+                        )}
                       </button>
-                      {thinkOpen && (
-                        <pre className="max-h-60 overflow-auto border-t border-line bg-deep p-3 font-mono text-[11.5px] text-ink-2 whitespace-pre-wrap">
-                          {msg.thinking}
-                        </pre>
+                      {processExpanded && (
+                        <div className="space-y-1.5 border-t border-line p-2">
+                      {msg.thinking && (
+                        <div className="overflow-hidden rounded-lg border border-line bg-card">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedThinking((p) => ({ ...p, [msg.id]: !p[msg.id] }))
+                            }
+                            className="flex h-8 w-full items-center gap-2 px-3 text-[12px] text-ink-2 hover:bg-raised/60"
+                          >
+                            {thinkOpen ? (
+                              <ChevronDown className="h-3.5 w-3.5 text-ink-3" strokeWidth={1.5} />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5 text-ink-3" strokeWidth={1.5} />
+                            )}
+                            <span>
+                              {tr(
+                                `Reasoning (${formatNumber(msg.thinking.length)} chars)`,
+                                `추론 과정 (${formatNumber(msg.thinking.length)}자)`
+                              )}
+                            </span>
+                          </button>
+                          {thinkOpen && (
+                            <pre className="max-h-60 overflow-auto border-t border-line bg-deep p-3 font-mono text-[11.5px] text-ink-2 whitespace-pre-wrap">
+                              {msg.thinking}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+
+                      {msg.toolCalls.length > 0 && (
+                        <div className="space-y-1.5">
+                          {msg.toolCalls.map((tc) => (
+                            <ToolCallCard key={tc.id} tool={tc} />
+                          ))}
+                        </div>
+                      )}
+                        </div>
                       )}
                     </div>
                   )}
 
-                  {msg.toolCalls.length > 0 && (
-                    <div className="space-y-1.5">
-                      {msg.toolCalls.map((tc) => (
-                        <ToolCallCard key={tc.id} tool={tc} />
-                      ))}
-                    </div>
+                  {media.length > 0 && (
+                    <MediaThumbs paths={media} projectId={project?.id} onOpen={openPreview} />
                   )}
 
                   <div className="surface-card px-4 py-3.5">
@@ -1540,7 +1711,32 @@ export function WorkspaceView({
             style={{ width: `${inspectorWidth}px` }}
             className="hidden lg:flex shrink-0 flex-col border-l border-line bg-deep"
           >
-        <div className="grid h-14 grid-cols-4 border-b border-line text-[12px]">
+        <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-line px-2">
+          {(
+            [
+              { id: "terminal", label: tr("Terminal", "터미널"), Icon: SquareTerminal },
+              { id: "browser", label: tr("Browser", "브라우저"), Icon: Globe },
+              { id: "preview", label: tr("Preview", "미리보기"), Icon: ImageIcon },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = inspectorTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => openPane(id)}
+                aria-pressed={active}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors duration-150 ${
+                  active ? "bg-raised text-ink" : "text-ink-3 hover:bg-card hover:text-ink"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="grid h-11 shrink-0 grid-cols-4 border-b border-line text-[12px]">
           {[
             {
               id: "subs",
@@ -1573,7 +1769,35 @@ export function WorkspaceView({
           })}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[12.5px]">
+        {/* Tool panes: kept mounted after first open so their state survives tab switches. */}
+        {mountedPanes.terminal && (
+          <div className={inspectorTab === "terminal" ? "min-h-0 flex-1" : "hidden"}>
+            <TerminalPane initialCwd={thread?.worktreePath || project?.path || "~"} />
+          </div>
+        )}
+        {mountedPanes.browser && (
+          <div className={inspectorTab === "browser" ? "min-h-0 flex-1" : "hidden"}>
+            <BrowserPane />
+          </div>
+        )}
+        {mountedPanes.preview && (
+          <div className={inspectorTab === "preview" ? "min-h-0 flex-1" : "hidden"}>
+            <PreviewPane
+              path={previewPath}
+              recent={threadMedia}
+              projectId={project?.id}
+              onSelect={setPreviewPath}
+            />
+          </div>
+        )}
+
+        <div
+          className={`flex-1 overflow-y-auto p-4 space-y-4 text-[12.5px] ${
+            inspectorTab === "terminal" || inspectorTab === "browser" || inspectorTab === "preview"
+              ? "hidden"
+              : ""
+          }`}
+        >
           {inspectorTab === "subs" && thread && (
             <>
               <div className="flex items-center justify-between">

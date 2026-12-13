@@ -1399,3 +1399,157 @@ test("Safe Local File Viewer API reads project files with metadata and blocks pa
     fs.rmSync(sampleRepo, { recursive: true, force: true });
   }
 });
+
+test("Workspace panes: raw media endpoint serves images/PDFs only, and the terminal accepts only Braid's own page", async () => {
+  const dataDir = makeTempDir();
+  const sampleRepo = makeTempDir();
+  const png = Buffer.from(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+      "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
+    "hex"
+  );
+  fs.writeFileSync(path.join(sampleRepo, "shot.png"), png);
+  fs.writeFileSync(path.join(sampleRepo, "notes.txt"), "plain text\n", "utf8");
+  fs.writeFileSync(path.join(sampleRepo, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>", "utf8");
+
+  const { server, scheduler, db } = createBraidServer({ dataDir, startScheduler: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  const raw = (p: string, projectId: string) =>
+    fetch(`${base}/api/files/raw?projectId=${projectId}&path=${encodeURIComponent(p)}`);
+
+  try {
+    const proj = db.createProject({ name: "Media Repo", path: sampleRepo });
+
+    const okRes = await raw("shot.png", proj.id);
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await okRes.arrayBuffer()), png);
+
+    // SVGs are served inert
+    const svgRes = await raw("logo.svg", proj.id);
+    assert.equal(svgRes.status, 200);
+    assert.match(svgRes.headers.get("content-security-policy") ?? "", /sandbox/);
+
+    // Non-media files and paths outside allowed roots are refused
+    assert.equal((await raw("notes.txt", proj.id)).status, 403);
+    assert.equal((await raw("/etc/passwd", proj.id)).status, 403);
+    assert.equal((await raw(path.join(os.homedir(), "Desktop", "x.png"), proj.id)).status, 403);
+
+    // Temp folders are open for media (agents save screenshots there)
+    const tmpShot = path.join(makeTempDir(), "agent-shot.png");
+    fs.writeFileSync(tmpShot, png);
+    assert.equal((await raw(tmpShot, proj.id)).status, 200);
+    fs.rmSync(path.dirname(tmpShot), { recursive: true, force: true });
+
+    // Terminal: runs in the folder given and reports exit code and final folder
+    const run = (body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`${base}/api/terminal/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Braid-Terminal": "1", ...headers },
+        body: JSON.stringify(body),
+      });
+    const termRes = await run({ command: "echo hello-term; cd ..; exit 3", cwd: sampleRepo });
+    assert.equal(termRes.status, 200);
+    const text = await termRes.text();
+    assert.ok(text.includes("hello-term"));
+    const trailer = JSON.parse(text.slice(text.indexOf("\u001eBRAID_END ") + 11).trim()) as {
+      exitCode: number;
+      cwd: string;
+    };
+    assert.equal(trailer.exitCode, 3);
+    assert.equal(fs.realpathSync(trailer.cwd), fs.realpathSync(path.dirname(sampleRepo)));
+
+    // Another local origin (e.g. a dev server on :3000) and header-less calls are refused
+    assert.equal((await run({ command: "echo no" }, { Origin: "http://localhost:3000" })).status, 403);
+    const noHeader = await fetch(`${base}/api/terminal/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: "echo no" }),
+    });
+    assert.equal(noHeader.status, 403);
+  } finally {
+    scheduler.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(sampleRepo, { recursive: true, force: true });
+  }
+});
+
+test("Pipeline stages without compression still receive the previous stage's output", async () => {
+  const { buildRawStageHandoff } = await import("../server/services/runner.js");
+  const meta = buildRawStageHandoff({
+    fromHarness: "claude",
+    toHarness: "hermes",
+    toModel: "qwen",
+    previousStageName: "Plan",
+    previousOutput: "Step 1: add tests\nStep 2: ship",
+  });
+  assert.equal(meta.compressor, "raw");
+  assert.equal(meta.tokensSaved, 0);
+  assert.ok(meta.packet.includes("Step 2: ship"));
+  assert.ok(meta.packet.includes("Plan"));
+
+  const long = buildRawStageHandoff({
+    fromHarness: "claude",
+    toHarness: "hermes",
+    previousStageName: "",
+    previousOutput: "x".repeat(30_000),
+  });
+  assert.ok(long.packet.length < 25_000);
+  assert.match(long.packet, /truncated 6000 chars/);
+
+  const empty = buildRawStageHandoff({
+    fromHarness: "claude",
+    toHarness: "hermes",
+    previousStageName: "Scout",
+    previousOutput: "  ",
+  });
+  assert.match(empty.packet, /no text output/);
+});
+
+test("Chat media detection finds image and PDF paths in tool calls", async () => {
+  const { findMediaPaths, findMessageMedia } = await import("../web/src/lib/media.js");
+  const shot = findMediaPaths({
+    id: "1",
+    name: "Bash",
+    status: "done",
+    input: { command: "npx playwright screenshot http://localhost:3000 /tmp/shots/home.png" },
+    output: "Saved to /tmp/shots/home.png and wrote report at ~/out/report.pdf.",
+  });
+  assert.deepEqual(shot.sort(), ["/tmp/shots/home.png", "~/out/report.pdf"].sort());
+  const write = findMediaPaths({ id: "2", name: "Write", status: "done", input: { file_path: "docs/diagram.svg" } });
+  assert.deepEqual(write, ["docs/diagram.svg"]);
+  const none = findMediaPaths({ id: "3", name: "Read", status: "done", input: { file_path: "src/app.ts" }, output: "img.png.bak" });
+  assert.deepEqual(none, []);
+  assert.deepEqual(
+    findMessageMedia([
+      { id: "a", name: "W", status: "done", input: { file_path: "/a/b.png" } },
+      { id: "b", name: "W", status: "done", input: { file_path: "/a/b.png" } },
+    ]),
+    ["/a/b.png"]
+  );
+});
+
+test("Role-linked pipeline stages run with the role's current settings, not the copy made at link time", async () => {
+  const { resolveStageSettings } = await import("../server/services/runner.js");
+  const stage = { harness: "claude" as const, model: "sonnet", effort: "medium" as const, purpose: "code" as const };
+  // Role edited after linking: hermes / qwen / low
+  const role = { harness: "hermes" as const, model: "qwen", effort: "low" as const, purpose: "explore" as const };
+  assert.deepEqual(resolveStageSettings(stage, role), {
+    harness: "hermes",
+    model: "qwen",
+    effort: "low",
+    purpose: "explore",
+  });
+  // Unlinked (or deleted role): the stage's own settings
+  assert.deepEqual(resolveStageSettings(stage, null), {
+    harness: "claude",
+    model: "sonnet",
+    effort: "medium",
+    purpose: "code",
+  });
+  // Role with no model set on a different harness must not inherit the other harness's model
+  assert.equal(resolveStageSettings(stage, { ...role, model: "" }).model, "");
+});

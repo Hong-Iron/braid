@@ -151,7 +151,20 @@ export function PipelineBuilder({
       scope: pipe.projectId ? "project" : "global",
       name: pipe.name,
       description: pipe.description,
-      stages: pipe.stages.map((s) => ({ ...s })),
+      // Show linked stages with their role's current settings (what will actually run).
+      stages: pipe.stages.map((s) => {
+        const role = s.roleId ? roles.find((r) => r.id === s.roleId) : undefined;
+        return role
+          ? {
+              ...s,
+              roleName: role.name,
+              harness: role.harness,
+              model: role.model,
+              effort: role.effort,
+              purpose: role.purpose,
+            }
+          : { ...s };
+      }),
     });
   };
 
@@ -187,6 +200,12 @@ export function PipelineBuilder({
       ...draft,
       stages: draft.stages.map((st, i) => (i === idx ? { ...st, ...patch } : st)),
     });
+  };
+
+  // Editing a role-linked stage's settings by hand unlinks it: linked stages follow the role.
+  const overrideStage = (idx: number, patch: Partial<PipelineStage>) => {
+    const st = draft?.stages[idx];
+    updateStage(idx, st?.roleId ? { ...patch, roleId: null, roleName: null } : patch);
   };
 
   const applyRoleToStage = (idx: number, roleId: string) => {
@@ -609,7 +628,7 @@ export function PipelineBuilder({
                       value={st.harness}
                       onChange={(e) => {
                         const nextH = e.target.value as HarnessId;
-                        updateStage(idx, {
+                        overrideStage(idx, {
                           harness: nextH,
                           model: pickDefaultModelForHarness(nextH, harnesses, st.model),
                         });
@@ -633,7 +652,7 @@ export function PipelineBuilder({
                       harness={st.harness}
                       harnesses={harnesses}
                       value={st.model}
-                      onChange={(m) => updateStage(idx, { model: m })}
+                      onChange={(m) => overrideStage(idx, { model: m })}
                       className="h-8.5 w-full"
                     />
                   </div>
@@ -644,7 +663,7 @@ export function PipelineBuilder({
                       aria-label="Effort"
                       value={st.effort}
                       onChange={(e) =>
-                        updateStage(idx, { effort: e.target.value as EffortLevel })
+                        overrideStage(idx, { effort: e.target.value as EffortLevel })
                       }
                       className="surface-input h-8.5 w-full px-2 text-[12px]"
                     >
@@ -664,7 +683,7 @@ export function PipelineBuilder({
                       aria-label={tr("Purpose", "목적")}
                       value={st.purpose}
                       onChange={(e) =>
-                        updateStage(idx, { purpose: e.target.value as TaskPurpose })
+                        overrideStage(idx, { purpose: e.target.value as TaskPurpose })
                       }
                       className="surface-input h-8.5 w-full px-2 text-[12px]"
                     >

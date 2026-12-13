@@ -88,7 +88,37 @@ function detectLanguage(filePath: string): string {
   }
 }
 
-function collectAllowedRoots(db: OrchestratorDB): string[] {
+/** Media the raw endpoint serves, by extension. */
+export const MEDIA_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+};
+
+/**
+ * Temp folders agents write screenshots and renders into. Opened for media files only.
+ */
+function mediaOnlyRoots(): string[] {
+  const roots = new Set<string>([os.tmpdir(), "/tmp", "/private/tmp"]);
+  const out: string[] = [];
+  for (const r of roots) {
+    try {
+      out.push(fs.realpathSync(r));
+    } catch {
+      // missing on this platform
+    }
+  }
+  return out;
+}
+
+function collectAllowedRoots(db: OrchestratorDB, includeMediaRoots = false): string[] {
   const roots = new Set<string>([path.resolve(process.cwd())]);
   for (const p of db.listProjects()) {
     if (p.path) roots.add(path.resolve(p.path));
@@ -99,6 +129,7 @@ function collectAllowedRoots(db: OrchestratorDB): string[] {
   // Safe artifact / plan directories inspected in SessionsView
   roots.add(path.resolve(os.homedir(), ".gemini", "antigravity", "brain"));
   roots.add(path.resolve(os.homedir(), ".claude", "plans"));
+  if (includeMediaRoots) for (const r of mediaOnlyRoots()) roots.add(r);
   return Array.from(roots);
 }
 
@@ -113,7 +144,7 @@ function isInsideRoot(targetAbs: string, rootAbs: string): boolean {
 
 function resolveSafePath(
   db: OrchestratorDB,
-  opts: { filePath: string; projectId?: string; baseDir?: string }
+  opts: { filePath: string; projectId?: string; baseDir?: string; media?: boolean }
 ): { absPath: string; matchedRoot: string } {
   const raw = opts.filePath.trim().replace(/^file:\/\//i, "");
   if (!raw) throw new Error("파일 경로가 비어 있습니다.");
@@ -122,7 +153,7 @@ function resolveSafePath(
     ? path.join(os.homedir(), raw.slice(2))
     : raw;
 
-  const allowedRoots = collectAllowedRoots(db);
+  const allowedRoots = collectAllowedRoots(db, Boolean(opts.media));
   const project = opts.projectId ? db.getProject(opts.projectId) : null;
   const preferredBase = project?.path
     ? path.resolve(project.path)
@@ -227,4 +258,25 @@ export function revealSafeLocalFile(
     return { ok: proc.status === 0, path: absPath };
   }
   return { ok: false, path: absPath };
+}
+
+/**
+ * Resolves an image or PDF for the raw media endpoint: same allowed roots and secret
+ * rules as the text viewer, plus temp folders, and only for known media extensions.
+ */
+export function resolveSafeMediaFile(
+  db: OrchestratorDB,
+  opts: { filePath: string; projectId?: string; baseDir?: string }
+): { absPath: string; contentType: string; sizeBytes: number } {
+  const ext = path.extname(opts.filePath.trim()).toLowerCase();
+  const contentType = MEDIA_TYPES[ext];
+  if (!contentType) throw new Error("이미지 또는 PDF 파일만 열 수 있습니다.");
+  const { absPath } = resolveSafePath(db, { ...opts, media: true });
+  if (MEDIA_TYPES[path.extname(absPath).toLowerCase()] !== contentType) {
+    throw new Error("이미지 또는 PDF 파일만 열 수 있습니다.");
+  }
+  if (!fs.existsSync(absPath)) throw new Error(`파일을 찾을 수 없습니다: ${opts.filePath}`);
+  const stat = fs.statSync(absPath);
+  if (!stat.isFile()) throw new Error("일반 파일만 열 수 있습니다.");
+  return { absPath, contentType, sizeBytes: stat.size };
 }
