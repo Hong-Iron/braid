@@ -9,7 +9,11 @@ import {
   type AdapterRunResult,
   type HarnessAdapter,
 } from "./base.js";
-import type { HarnessModelOption, HarnessStatus, PermissionMode } from "../types.js";
+import type {
+  HarnessModelOption,
+  HarnessStatus,
+  PermissionMode,
+} from "../types.js";
 
 function mapAgyMode(mode?: PermissionMode): string | null {
   switch (mode) {
@@ -24,6 +28,48 @@ function mapAgyMode(mode?: PermissionMode): string | null {
   }
 }
 
+const AGY_EFFORT_LEVELS = /-(none|low|medium|high|xhigh|max)$/i;
+
+/**
+ * agy CLI arguments for a Braid model choice.
+ *
+ * agy no longer knows the short names Braid routes with, so they map onto agy's own
+ * default model: `pro` (or nothing) runs the default model at the requested effort,
+ * `flash` runs it at low effort. Model ids that already name an effort level
+ * (`gemini-4-neon-high`) and orchestrators take no `--effort`; any other id gets it.
+ */
+export function agyModelArgs(
+  model: string | undefined,
+  effort: string | undefined,
+): string[] {
+  const id = (model ?? "").trim();
+  const lower = id.toLowerCase();
+  if (!lower || lower === "pro" || lower === "default") {
+    return effort ? ["--effort", effort] : [];
+  }
+  if (lower === "flash") {
+    return ["--effort", effort === "none" ? "none" : "low"];
+  }
+  if (
+    AGY_EFFORT_LEVELS.test(lower) ||
+    lower.includes("orchestrator") ||
+    !effort
+  ) {
+    return ["--model", id];
+  }
+  return ["--model", id, "--effort", effort];
+}
+
+/** Same arguments without `--effort`, for a retry after the CLI refused it. */
+export function withoutAgyEffort(args: string[]): string[] {
+  const i = args.indexOf("--effort");
+  return i < 0 ? args : [...args.slice(0, i), ...args.slice(i + 2)];
+}
+
+export function isAgyEffortRejection(message: string): boolean {
+  return /--effort is not supported/i.test(message);
+}
+
 export class AgyAdapter implements HarnessAdapter {
   public readonly id = "agy" as const;
 
@@ -34,7 +80,7 @@ export class AgyAdapter implements HarnessAdapter {
       os.homedir(),
       ".gemini",
       "antigravity",
-      "conversation_summaries.db"
+      "conversation_summaries.db",
     );
     const hasLocalDb = fs.existsSync(summariesDb);
 
@@ -48,8 +94,17 @@ export class AgyAdapter implements HarnessAdapter {
     };
 
     // Short aliases supported by routing presets
-    addOpt({ id: "pro", label: "pro (AGY Pro 별칭)", group: "AGY 단축 별칭", isDefault: true });
-    addOpt({ id: "flash", label: "flash (AGY 경량 별칭)", group: "AGY 단축 별칭" });
+    addOpt({
+      id: "pro",
+      label: "pro (AGY 기본 모델)",
+      group: "AGY 단축 별칭",
+      isDefault: true,
+    });
+    addOpt({
+      id: "flash",
+      label: "flash (AGY 기본 모델 · low effort)",
+      group: "AGY 단축 별칭",
+    });
 
     let liveParsedCount = 0;
     const notes: string[] = [];
@@ -79,7 +134,10 @@ export class AgyAdapter implements HarnessAdapter {
           ) {
             continue;
           }
-          const tabParts = line.split("\t").map((p) => p.trim()).filter(Boolean);
+          const tabParts = line
+            .split("\t")
+            .map((p) => p.trim())
+            .filter(Boolean);
           const id = tabParts[0] || line.split(/\s+/)[0];
           const displayName = tabParts[1] || id;
           if (!id || !/^[a-z0-9][a-z0-9._:-]*$/i.test(id)) continue;
@@ -99,22 +157,42 @@ export class AgyAdapter implements HarnessAdapter {
           liveParsedCount += 1;
         }
       }
-      notes.push("agy CLI 감지 완료 — 헤드리스 stream-json, 쿼터 조회(agy usage --json), 샌드박스 지원");
+      notes.push(
+        "agy CLI 감지 완료 — 헤드리스 stream-json, 쿼터 조회(agy usage --json), 샌드박스 지원",
+      );
     } else {
       if (appInstalled) {
-        notes.push("Antigravity Desktop App은 설치됨 (로컬 대화 DB 연동 활성). CLI 실행을 위해 아래 명령으로 agy CLI만 추가 설치하면 즉시 활성화됩니다.");
+        notes.push(
+          "Antigravity Desktop App은 설치됨 (로컬 대화 DB 연동 활성). CLI 실행을 위해 아래 명령으로 agy CLI만 추가 설치하면 즉시 활성화됩니다.",
+        );
       } else {
-        notes.push("agy CLI가 아직 설치되어 있지 않습니다. 설치 전에는 라우터가 자동으로 fallback 하네스(Claude/Hermes)로 우회합니다.");
+        notes.push(
+          "agy CLI가 아직 설치되어 있지 않습니다. 설치 전에는 라우터가 자동으로 fallback 하네스(Claude/Hermes)로 우회합니다.",
+        );
       }
       if (hasLocalDb) {
-        notes.push("~/.gemini/antigravity/conversation_summaries.db 세션 읽기 활성화됨");
+        notes.push(
+          "~/.gemini/antigravity/conversation_summaries.db 세션 읽기 활성화됨",
+        );
       }
     }
 
     if (liveParsedCount === 0) {
-      addOpt({ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", group: "AGY 기본 목록" });
-      addOpt({ id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)", group: "AGY 기본 목록" });
-      addOpt({ id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)", group: "AGY 기본 목록" });
+      addOpt({
+        id: "gemini-4-neon-high",
+        label: "Gemini 4 Neon (High)",
+        group: "AGY 기본 목록",
+      });
+      addOpt({
+        id: "gemini-4-carbon-medium",
+        label: "Gemini 4 Carbon (Medium)",
+        group: "AGY 기본 목록",
+      });
+      addOpt({
+        id: "gemini-4-hydrogen-medium",
+        label: "Gemini 4 Hydrogen (Medium)",
+        group: "AGY 기본 목록",
+      });
     }
 
     const modelOptions = Array.from(seenOptions.values());
@@ -125,7 +203,9 @@ export class AgyAdapter implements HarnessAdapter {
       name: "Google Antigravity (agy)",
       installed: Boolean(bin),
       binaryPath: bin,
-      version: version || (appInstalled ? "Desktop App installed (CLI pending)" : null),
+      version:
+        version ||
+        (appInstalled ? "Desktop App installed (CLI pending)" : null),
       activeModel: "pro",
       models,
       modelOptions,
@@ -135,7 +215,8 @@ export class AgyAdapter implements HarnessAdapter {
         "빠른 아키텍처 설계 · 광범위 리서치 · 코드 리뷰",
         "내장 OS 터미널 샌드박스 & 구조화 JSON 출력",
       ],
-      installCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      installCommand:
+        "curl -fsSL https://antigravity.google/cli/install.sh | bash",
       notes,
       quotaSummary,
     };
@@ -147,7 +228,12 @@ export class AgyAdapter implements HarnessAdapter {
     if (!bin) {
       const err =
         "agy CLI 바이너리가 아직 설치되어 있지 않습니다. 터미널에서 `curl -fsSL https://antigravity.google/cli/install.sh | bash` 실행 후 다시 시도하거나, Auto-Fallback을 통해 Claude/Hermes로 실행하세요.";
-      options.onEvent({ type: "error", harness: "agy", error: err, timestamp: Date.now() });
+      options.onEvent({
+        type: "error",
+        harness: "agy",
+        error: err,
+        timestamp: Date.now(),
+      });
       return {
         text: "",
         thinking: "",
@@ -170,12 +256,7 @@ export class AgyAdapter implements HarnessAdapter {
 
     const args: string[] = ["-p", fullPrompt, "--output-format", "stream-json"];
 
-    if (options.model) {
-      args.push("--model", options.model);
-    }
-    if (options.effort) {
-      args.push("--effort", options.effort);
-    }
+    let modelArgs = agyModelArgs(options.model, options.effort);
     const mode = mapAgyMode(options.permissionMode);
     if (mode) {
       args.push("--mode", mode);
@@ -197,118 +278,153 @@ export class AgyAdapter implements HarnessAdapter {
     let thinkingTokens = 0;
     let errorMsg: string | undefined;
 
-    const { exitCode, stderr } = await spawnLineStream(bin, args, {
-      cwd: options.cwd,
-      signal: options.signal,
-      onLine: (line) => {
-        let obj: Record<string, unknown>;
-        try {
-          obj = JSON.parse(line) as Record<string, unknown>;
-        } catch {
-          return;
-        }
-
-        const now = Date.now();
-        const eventType = String(obj.event ?? "");
-
-        if (eventType === "init") {
-          if (typeof obj.conversation_id === "string") {
-            nativeSessionId = obj.conversation_id;
-          }
-          const initObj = obj.init as Record<string, unknown> | undefined;
-          if (initObj && typeof initObj.model === "string") {
-            resolvedModel = initObj.model;
-          }
-          options.onEvent({
-            type: "init",
-            harness: "agy",
-            model: resolvedModel,
-            nativeSessionId: nativeSessionId ?? undefined,
-            timestamp: now,
-          });
-          return;
-        }
-
-        if (eventType === "step_update" && obj.step_update && typeof obj.step_update === "object") {
-          const su = obj.step_update as Record<string, unknown>;
-          if (typeof su.conversation_id === "string") {
-            nativeSessionId = su.conversation_id;
-          }
-          const stepType = String(su.step_type ?? "");
-          const state = String(su.state ?? "");
-          if (typeof su.text_delta === "string" && su.text_delta) {
-            if (stepType.includes("think")) {
-              thinking += su.text_delta;
-              options.onEvent({
-                type: "thinking_delta",
-                harness: "agy",
-                text: su.text_delta,
-                timestamp: now,
-              });
-            } else {
-              text += su.text_delta;
-              options.onEvent({
-                type: "text_delta",
-                harness: "agy",
-                text: su.text_delta,
-                timestamp: now,
-              });
+    let exitCode = 0;
+    let stderr = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      text = "";
+      thinking = "";
+      inputTokens = 0;
+      outputTokens = 0;
+      cacheReadTokens = 0;
+      thinkingTokens = 0;
+      errorMsg = undefined;
+      ({ exitCode, stderr } = await spawnLineStream(
+        bin,
+        [...args, ...modelArgs],
+        {
+          cwd: options.cwd,
+          signal: options.signal,
+          onLine: (line) => {
+            let obj: Record<string, unknown>;
+            try {
+              obj = JSON.parse(line) as Record<string, unknown>;
+            } catch {
+              return;
             }
-          } else if (
-            stepType &&
-            stepType !== "user_input" &&
-            stepType !== "agent_response" &&
-            stepType !== "checkpoint"
-          ) {
-            const id = `agy_step_${su.step_index ?? now}`;
-            if (state === "ACTIVE" || state === "PENDING") {
-              options.onEvent({
-                type: "tool_use",
-                harness: "agy",
-                toolCall: { id, name: stepType, status: "running" },
-                timestamp: now,
-              });
-            } else if (state === "DONE" || state === "ERROR") {
-              options.onEvent({
-                type: "tool_result",
-                harness: "agy",
-                toolCall: {
-                  id,
-                  name: stepType,
-                  durationMs: su.duration_seconds ? Math.round(Number(su.duration_seconds) * 1000) : undefined,
-                  isError: state === "ERROR",
-                  status: state === "ERROR" ? "error" : "done",
-                },
-                timestamp: now,
-              });
-            }
-          }
-          return;
-        }
 
-        if (eventType === "result" && obj.result && typeof obj.result === "object") {
-          const res = obj.result as Record<string, unknown>;
-          if (typeof res.conversation_id === "string") {
-            nativeSessionId = res.conversation_id;
-          }
-          if (!text && typeof res.response === "string") {
-            text = res.response;
-          }
-          const usage = res.usage as Record<string, unknown> | undefined;
-          if (usage) {
-            inputTokens = Number(usage.input_tokens ?? 0);
-            outputTokens = Number(usage.output_tokens ?? 0);
-            cacheReadTokens = Number(usage.cache_read_tokens ?? 0);
-            thinkingTokens = Number(usage.thinking_tokens ?? 0);
-          }
-          if (typeof res.error === "string" && res.error) {
-            errorMsg = res.error;
-          } else if (res.status && res.status !== "SUCCESS") {
-            errorMsg = `agy status: ${String(res.status)}`;
-          }
-        }
-      },
-    });
+            const now = Date.now();
+            const eventType = String(obj.event ?? "");
+
+            if (eventType === "init") {
+              if (typeof obj.conversation_id === "string") {
+                nativeSessionId = obj.conversation_id;
+              }
+              const initObj = obj.init as Record<string, unknown> | undefined;
+              if (initObj && typeof initObj.model === "string") {
+                resolvedModel = initObj.model;
+              }
+              options.onEvent({
+                type: "init",
+                harness: "agy",
+                model: resolvedModel,
+                nativeSessionId: nativeSessionId ?? undefined,
+                timestamp: now,
+              });
+              return;
+            }
+
+            if (
+              eventType === "step_update" &&
+              obj.step_update &&
+              typeof obj.step_update === "object"
+            ) {
+              const su = obj.step_update as Record<string, unknown>;
+              if (typeof su.conversation_id === "string") {
+                nativeSessionId = su.conversation_id;
+              }
+              const stepType = String(su.step_type ?? "");
+              const state = String(su.state ?? "");
+              if (typeof su.text_delta === "string" && su.text_delta) {
+                if (stepType.includes("think")) {
+                  thinking += su.text_delta;
+                  options.onEvent({
+                    type: "thinking_delta",
+                    harness: "agy",
+                    text: su.text_delta,
+                    timestamp: now,
+                  });
+                } else {
+                  text += su.text_delta;
+                  options.onEvent({
+                    type: "text_delta",
+                    harness: "agy",
+                    text: su.text_delta,
+                    timestamp: now,
+                  });
+                }
+              } else if (
+                stepType &&
+                stepType !== "user_input" &&
+                stepType !== "agent_response" &&
+                stepType !== "checkpoint"
+              ) {
+                const id = `agy_step_${su.step_index ?? now}`;
+                if (state === "ACTIVE" || state === "PENDING") {
+                  options.onEvent({
+                    type: "tool_use",
+                    harness: "agy",
+                    toolCall: { id, name: stepType, status: "running" },
+                    timestamp: now,
+                  });
+                } else if (state === "DONE" || state === "ERROR") {
+                  options.onEvent({
+                    type: "tool_result",
+                    harness: "agy",
+                    toolCall: {
+                      id,
+                      name: stepType,
+                      durationMs: su.duration_seconds
+                        ? Math.round(Number(su.duration_seconds) * 1000)
+                        : undefined,
+                      isError: state === "ERROR",
+                      status: state === "ERROR" ? "error" : "done",
+                    },
+                    timestamp: now,
+                  });
+                }
+              }
+              return;
+            }
+
+            if (
+              eventType === "result" &&
+              obj.result &&
+              typeof obj.result === "object"
+            ) {
+              const res = obj.result as Record<string, unknown>;
+              if (typeof res.conversation_id === "string") {
+                nativeSessionId = res.conversation_id;
+              }
+              if (!text && typeof res.response === "string") {
+                text = res.response;
+              }
+              const usage = res.usage as Record<string, unknown> | undefined;
+              if (usage) {
+                inputTokens = Number(usage.input_tokens ?? 0);
+                outputTokens = Number(usage.output_tokens ?? 0);
+                cacheReadTokens = Number(usage.cache_read_tokens ?? 0);
+                thinkingTokens = Number(usage.thinking_tokens ?? 0);
+              }
+              if (typeof res.error === "string" && res.error) {
+                errorMsg = res.error;
+              } else if (res.status && res.status !== "SUCCESS") {
+                errorMsg = `agy status: ${String(res.status)}`;
+              }
+            }
+          },
+        },
+      ));
+      // Some models refuse --effort; rerun once without it rather than failing the turn.
+      if (
+        modelArgs.includes("--effort") &&
+        !text &&
+        isAgyEffortRejection(`${errorMsg ?? ""}\n${stderr}`)
+      ) {
+        modelArgs = withoutAgyEffort(modelArgs);
+        continue;
+      }
+      break;
+    }
 
     const durationMs = Date.now() - startedAt;
     if (exitCode !== 0 && !errorMsg) {

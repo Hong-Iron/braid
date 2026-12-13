@@ -1191,3 +1191,59 @@ test("STRESS 12: Update check compares semver correctly, reports newer releases,
   assert.equal(off.updateAvailable, false);
   assert.equal(off.error, "Could not reach GitHub");
 });
+
+test("STRESS 13: AGY maps Braid's model aliases onto agy's default model, never sends --effort where it is refused, and retries without it", async () => {
+  const { agyModelArgs, AgyAdapter } = await import("../server/adapters/agy.js");
+
+  // Aliases agy no longer knows run its default model.
+  assert.deepEqual(agyModelArgs("pro", "medium"), ["--effort", "medium"]);
+  assert.deepEqual(agyModelArgs(undefined, "high"), ["--effort", "high"]);
+  assert.deepEqual(agyModelArgs("", undefined), []);
+  assert.deepEqual(agyModelArgs("PRO", undefined), []);
+  assert.deepEqual(agyModelArgs("flash", "high"), ["--effort", "low"]);
+  // Ids that already name an effort, and orchestrators, take no --effort.
+  for (const id of ["gemini-4-neon-high", "claude-opus-5-5-low", "gemini-4-hydrogen-xhigh", "gemini-pro-orchestrator"]) {
+    assert.deepEqual(agyModelArgs(id, "medium"), ["--model", id], id);
+  }
+  assert.deepEqual(agyModelArgs("gemini-4-neon", "high"), ["--model", "gemini-4-neon", "--effort", "high"]);
+
+  // A fake agy that, like the real one, rejects "pro" as a model and --effort for some models.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-agy-"));
+  const log = path.join(dir, "calls.log");
+  fs.writeFileSync(
+    path.join(dir, "agy"),
+    `#!/bin/sh
+echo "$*" >> "${log}"
+case "$*" in
+  *"--model pro"*) echo '{"event":"result","result":{"status":"ERROR","error":"model pro is not recognized"}}'; exit 1 ;;
+  *--model*--effort*) echo '{"event":"result","result":{"status":"ERROR","error":"invalid model selection: --effort is not supported for model x"}}'; exit 1 ;;
+esac
+echo '{"event":"result","result":{"status":"SUCCESS","response":"ok","usage":{"input_tokens":3,"output_tokens":1}}}'
+`,
+    { mode: 0o755 }
+  );
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`;
+  try {
+    const adapter = new AgyAdapter();
+    const run = (model: string) =>
+      adapter.run({ prompt: "hi", model, effort: "medium", cwd: dir, onEvent: () => undefined } as Parameters<typeof adapter.run>[0]);
+
+    const viaAlias = await run("pro");
+    assert.equal(viaAlias.error, undefined);
+    assert.equal(viaAlias.text, "ok");
+
+    const viaRetry = await run("gemini-4-neon");
+    assert.equal(viaRetry.error, undefined, "retried without --effort");
+    assert.equal(viaRetry.text, "ok");
+
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+    assert.equal(calls.length, 3, "pro: 1 call; gemini-4-neon: rejected + retry");
+    assert.ok(!calls[0].includes("--model") && calls[0].includes("--effort medium"));
+    assert.ok(calls[1].includes("--model gemini-4-neon --effort medium"));
+    assert.ok(calls[2].includes("--model gemini-4-neon") && !calls[2].includes("--effort"));
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
