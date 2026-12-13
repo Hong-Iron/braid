@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type {
@@ -490,8 +491,11 @@ export class OrchestratorDB {
     const projectCount = (
       this.db.prepare("SELECT COUNT(*) as c FROM projects").get() as { c: number }
     ).c;
-    if (projectCount === 0) {
-      const cwd = process.cwd();
+    // Skip the filesystem root and the home folder: the desktop app starts with
+    // cwd "/" when opened from Finder, and agents must not run there by default.
+    const cwd = process.cwd();
+    const unsafeRoot = cwd === path.parse(cwd).root || cwd === os.homedir();
+    if (projectCount === 0 && !unsafeRoot) {
       this.createProject({
         name: path.basename(cwd) || "default-workspace",
         path: cwd,

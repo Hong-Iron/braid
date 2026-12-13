@@ -33,6 +33,16 @@ case "$(uname -m)" in
   *) fail "unsupported CPU $(uname -m)" ;;
 esac
 
+# Releases cover macOS arm64, Linux x64 and Windows x64.
+if [ "$os-$arch" = "linux-arm64" ]; then
+  fail "there is no Linux ARM build yet. Run Braid from source instead (Node 22.13+):
+  git clone https://github.com/$REPO.git && cd braid && npm install && npm run build && npm start"
+fi
+if [ "$os-$arch" = "darwin-x64" ]; then
+  fail "there is no build for Intel Macs yet. Run Braid from source instead (Node 22.13+):
+  git clone https://github.com/$REPO.git && cd braid && npm install && npm run build && npm start"
+fi
+
 if [ "$VERSION" = "latest" ]; then
   VERSION=$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases/latest" |
     sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
@@ -79,8 +89,29 @@ mkdir -p "$INSTALL_DIR"
 mv -f "$tmp/braid" "$INSTALL_DIR/braid"
 chmod 755 "$INSTALL_DIR/braid"
 
-echo "Installed braid $("$INSTALL_DIR/braid" --version) to $INSTALL_DIR/braid"
+if ! installed=$("$INSTALL_DIR/braid" --version 2>&1); then
+  echo "Installed $INSTALL_DIR/braid, but it does not start:" >&2
+  echo "  $installed" >&2
+  case "$installed" in
+    *libatomic*)
+      echo "Install the missing library, then run braid again:" >&2
+      echo "  Debian/Ubuntu: sudo apt-get install libatomic1" >&2
+      echo "  Fedora/RHEL:   sudo dnf install libatomic" >&2
+      ;;
+  esac
+  exit 1
+fi
+echo "Installed braid $installed to $INSTALL_DIR/braid"
 case ":$PATH:" in
   *":$INSTALL_DIR:"*) echo "Run: braid" ;;
-  *) echo "Add $INSTALL_DIR to your PATH, e.g.:  echo 'export PATH=\"$INSTALL_DIR:\$PATH\"' >> ~/.zshrc  then run: braid" ;;
+  *)
+    case "${SHELL:-}" in
+      */zsh) rc="~/.zshrc" ;;
+      */bash) rc="~/.bashrc" ;;
+      *) rc="your shell's startup file" ;;
+    esac
+    echo "Add $INSTALL_DIR to your PATH (for example in $rc):"
+    echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
+    echo "Then run: braid"
+    ;;
 esac

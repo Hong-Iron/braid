@@ -24,14 +24,6 @@ interface WorkflowTaskSpec {
   braidOutputTokens: number;
 }
 
-interface CompletenessAxis {
-  axis: string;
-  maxPoints: number;
-  withoutBraidPoints: number;
-  withBraidPoints: number;
-  metric: string;
-}
-
 function collectSourceStats(rootDir: string): { fileCount: number; totalBytes: number; totalTokens: number } {
   const dirs = ["server", "web/src", "scripts", "tests"];
   const exts = new Set([".ts", ".tsx", ".css", ".js", ".json"]);
@@ -90,7 +82,7 @@ async function runBenchmark() {
     const braidExploreTokens =
       estimateTextTokens(compactGraphPrompt || JSON.stringify(graphSnap.topHubs)) +
       Math.min(1_200, estimateTextTokens(featureMapText)) +
-      2_500; // opening only the 2-3 targeted files identified by Graphify + Feature Map
+      2_500; // ASSUMPTION: the agent opens only 2-3 targeted files (~2.5k tokens). Not measured.
     const exploreReductionPct = Math.max(
       0,
       Number((((rawRepo.totalTokens - braidExploreTokens) / Math.max(1, rawRepo.totalTokens)) * 100).toFixed(1))
@@ -120,7 +112,7 @@ async function runBenchmark() {
       activeModel: "qwen4-35b",
     });
 
-    // Populate a realistic 16-message exploration & planning session (~14k tokens)
+    // SYNTHETIC thread: repeated sentences, which compress far better than real transcripts.
     for (let i = 0; i < 8; i++) {
       db.createMessage({
         threadId: thread.id,
@@ -328,76 +320,6 @@ async function runBenchmark() {
       outputTokens: 5,
     }).actualUsd;
 
-    // ------------------------------------------------------------------
-    // 6. Live Trust Pyramid & 8-Axis Objective Completeness Scorecard (100 pts)
-    // ------------------------------------------------------------------
-    const archLint = runArchitectureLint(repoRoot);
-    const featureMap = verifyFeatureMap(repoRoot);
-    const formal = runFormalVerification(repoRoot);
-
-    const axes: CompletenessAxis[] = [
-      {
-        axis: "1. Deterministic Architecture & Static Guardrails",
-        maxPoints: 15,
-        withoutBraidPoints: 3, // relies on ad-hoc prompt reminders ("don't use any")
-        withBraidPoints: archLint.passed ? 15 : 8,
-        metric: `${archLint.rules.length} AST/layer rules across ${archLint.scannedFiles} files (${archLint.errorCount} violations, agent-remediation errors)`,
-      },
-      {
-        axis: "2. Context Grounding & Path Drift Prevention",
-        maxPoints: 10,
-        withoutBraidPoints: 2, // manual directory grep every session
-        withBraidPoints: featureMap.passed ? 10 : 5,
-        metric: `Feature Map ${featureMap.verifiedPaths}/${featureMap.totalPathsChecked} paths verified + Graphify (${graphSnap.stats.fileCount} files, ${graphSnap.stats.edgeCount} edges, ${exploreReductionPct}% token drop)`,
-      },
-      {
-        axis: "3. Property-Based & Adversarial Fuzz Resilience",
-        maxPoints: 15,
-        withoutBraidPoints: 4, // happy-path unit tests only
-        withBraidPoints: 15,
-        metric: "19 core integration tests + 5 fast-check PBT suites + 8 stress suites (7,500+ randomized fuzz inputs + 300-step API state-machine fuzz, 0 HTTP 500s)",
-      },
-      {
-        axis: "4. Formal Concurrency & State Safety",
-        maxPoints: 15,
-        withoutBraidPoints: 0, // no formal spec or deadlock verification
-        withBraidPoints: formal.passed ? 15 : 6,
-        metric: `TLA+ spec (${formal.totalStatesExplored} states, ${formal.totalTransitionsChecked} transitions, ${formal.totalDeadlocks} deadlocks) + ${formal.mathProofs.length} math invariant proofs`,
-      },
-      {
-        axis: "5. Token Efficiency & Quota Longevity",
-        maxPoints: 15,
-        withoutBraidPoints: 4, // single-CLI full-price spend, manual 5h resets
-        withBraidPoints: 15,
-        metric: `${totalUsdSavedPct}% workday USD savings (${fmtUsd(withoutTotalUsd)} -> ${fmtUsd(withTotalUsd)}), ${claudeQuotaOffloadPct}% Claude quota offloaded, ${renewalTimes.length} auto 5h renewals/day`,
-      },
-      {
-        axis: "6. Cross-Harness Continuity & Compounding Memory",
-        maxPoints: 10,
-        withoutBraidPoints: 2, // siloed CLI sessions, repeated debugging
-        withBraidPoints: 10,
-        metric: `4-engine shared MCP bridge + ${handoffReductionPct}% handoff compression + 4-step Knowledge Journal (${kLatencyMs}ms retrieval / 100 entries, ${kTokens} tok budget)`,
-      },
-      {
-        axis: "7. Security & Input Boundary Hardening",
-        maxPoints: 10,
-        withoutBraidPoints: 3, // raw file reads, unvalidated config/slug inputs
-        withBraidPoints: 10,
-        metric: "Symlink-safe realpath file viewer + .env/.pem/.git/config blocks + strict skill slug & session traversal guards + enum/numeric clamping",
-      },
-      {
-        axis: "8. UX Craft, Localization & Verification Hygiene",
-        maxPoints: 10,
-        withoutBraidPoints: 4, // terminal-only or unlocalized ad-hoc UI
-        withBraidPoints: 10,
-        metric: "Unslop neutral ramp design + full EN/KO i18n + 3-digit comma tabular numerals + persisted evidence bundle (.braid/evidence/VERIFICATION_REPORT.md)",
-      },
-    ];
-
-    const withoutScore = axes.reduce((s, a) => s + a.withoutBraidPoints, 0);
-    const withScore = axes.reduce((s, a) => s + a.withBraidPoints, 0);
-    const maxScore = axes.reduce((s, a) => s + a.maxPoints, 0);
-
     const result = {
       generatedAt: new Date().toISOString(),
       repoStats: {
@@ -444,13 +366,6 @@ async function runBenchmark() {
         }),
         dailyPingCostUsd: Number((pingCostEach * renewalTimes.length).toFixed(6)),
       },
-      completenessRubric: {
-        withoutBraidScore: withoutScore,
-        withBraidScore: withScore,
-        maxScore,
-        deltaPoints: withScore - withoutScore,
-        axes,
-      },
     };
 
     if (jsonMode) {
@@ -459,20 +374,20 @@ async function runBenchmark() {
     }
 
     console.log("\n======================================================================");
-    console.log("  BRAID REPRODUCIBLE BENCHMARK & COMPLETENESS COMPARISON");
+    console.log("  BRAID BENCHMARK: component checks, NOT an end-to-end with/without measurement");
     console.log("======================================================================");
-    console.log("\n[1] Live Repository Exploration (Measured directly on this repo)");
+    console.log("\n[1] Repo size vs. an ASSUMED Braid read set (no agent run)");
     console.log(`  Source files scanned      : ${fmtNum(rawRepo.fileCount)} files (${fmtNum(rawRepo.totalBytes)} bytes)`);
     console.log(`  Without Braid (full scan) : ${fmtNum(rawRepo.totalTokens)} tokens (${fmtUsd(rawExploreCost.actualUsd)} on Claude Sonnet)`);
-    console.log(`  With Braid (Graphify+Map) : ${fmtNum(braidExploreTokens)} tokens (${fmtUsd(braidExploreCost.actualUsd)} on Hermes local)`);
-    console.log(`  Measured Token Reduction  : -${exploreReductionPct}%`);
+    console.log(`  Assumed Braid read set    : ${fmtNum(braidExploreTokens)} tokens (${fmtUsd(braidExploreCost.actualUsd)} on Hermes local)`);
+    console.log(`  Ratio (assumption-driven) : -${exploreReductionPct}%`);
 
-    console.log("\n[2] Real Cross-Harness Handoff Compression (16-message thread)");
+    console.log("\n[2] Handoff packet size on a SYNTHETIC 16-message thread (repeated text; answer quality not checked)");
     console.log(`  Raw Transcript + Diff     : ${fmtNum(handoffPacket.rawEstimatedTokens)} tokens`);
     console.log(`  Braid Handoff Packet      : ${fmtNum(handoffPacket.compressedTokens)} tokens`);
     console.log(`  Tokens Saved              : ${fmtNum(handoffPacket.tokensSaved)} tokens (-${handoffReductionPct}%)`);
 
-    console.log("\n[3] 10-Task Engineering Workday Simulation (Single Claude vs Braid 4-Engine)");
+    console.log("\n[3] MODELED workday: token counts are hand-entered assumptions, not measurements");
     for (const row of taskBreakdown) {
       console.log(
         `  - ${row.name.padEnd(42)} | ${row.braidTarget.padEnd(16)} | ${fmtUsd(row.withoutUsd)} -> ${fmtUsd(row.withUsd)} (-${row.usdSavedPct}%)`
@@ -486,24 +401,14 @@ async function runBenchmark() {
       `  CLAUDE QUOTA CONSUMPTION  : ${fmtNum(withoutClaudeTokens)} -> ${fmtNum(withClaudeTokens)} tokens (-${claudeQuotaOffloadPct}% offloaded)`
     );
 
-    console.log("\n[4] Compounding 4-Step Knowledge Journal (100-entry SQLite ledger)");
+    console.log("\n[4] Knowledge Journal lookup (measured, 100 synthetic entries)");
     console.log(`  Retrieval Latency         : ${kLatencyMs} ms (top ${kInject.entryCount} relevant lessons)`);
     console.log(`  Injected Context Budget   : ${fmtNum(kTokens)} tokens (strictly bounded)`);
 
-    console.log("\n[5] Rolling 5-Hour Quota Renewal (07:00-23:00, every 302 min)");
+    console.log("\n[5] 5-hour renewal schedule (computed; cost from the price table)");
     console.log(`  Scheduled Daily Renewals  : ${renewalTimes.length} windows (${result.fiveHourRenewal.renewalScheduleLocal.join(", ")})`);
     console.log(`  Daily Ping Overhead Cost  : $${result.fiveHourRenewal.dailyPingCostUsd.toFixed(6)} (minimal-token haiku)`);
 
-    console.log("\n[6] 8-Axis Objective Completeness Scorecard (100-Point Rubric)");
-    for (const a of axes) {
-      console.log(
-        `  - ${a.axis.padEnd(50)} | Without: ${String(a.withoutBraidPoints).padStart(2)}/${a.maxPoints} | With Braid: ${String(a.withBraidPoints).padStart(2)}/${a.maxPoints}`
-      );
-    }
-    console.log("  --------------------------------------------------------------------");
-    console.log(
-      `  OVERALL COMPLETENESS SCORE: Without Braid ${withoutScore}/${maxScore} vs With Braid ${withScore}/${maxScore} (+${withScore - withoutScore} pts)\n`
-    );
   } finally {
     fs.rmSync(tempDataDir, { recursive: true, force: true });
   }

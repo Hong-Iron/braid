@@ -6,7 +6,7 @@
     "type": "git",
     "url": "https://github.com/Hong-Iron/braid.git"
   },
-  "description": "Token-saving 4-engine multi-agent orchestration cockpit weaving agy (Antigravity), claude (Claude Code), codex (OpenAI Codex), and hermes (Hermes Agent)",
+  "description": "Hit a usage limit mid-task? Switch to another coding CLI (Claude Code, Codex, Antigravity, Hermes) and keep the context.",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
