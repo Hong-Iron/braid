@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { getBraidHome } from "../runtime.js";
 
 function runGit(cwd: string, args: string[], timeoutMs = 6000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -113,13 +115,30 @@ export async function inspectProjectGit(cwd: string): Promise<GitProjectSnapshot
   };
 }
 
+/**
+ * Where a repo's thread worktrees live: under ~/.braid/worktrees, outside the project.
+ * Inside the project they showed up as untracked files and agents working in the project
+ * root could read (and copy) other threads' work.
+ */
+export function worktreeRootFor(repoPath: string): string {
+  let real = path.resolve(repoPath);
+  try {
+    real = fs.realpathSync(real);
+  } catch {
+    // keep the resolved path
+  }
+  const name = path.basename(real).replace(/[^a-zA-Z0-9_.-]/g, "-") || "repo";
+  const hash = createHash("sha1").update(real).digest("hex").slice(0, 8);
+  return path.join(getBraidHome(), "worktrees", `${name}-${hash}`);
+}
+
 export async function createIsolatedWorktree(
   repoPath: string,
   slug: string
 ): Promise<{ ok: boolean; worktreePath?: string; branch?: string; error?: string }> {
   const safeSlug = slug.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 32) || "task";
   const branch = `braid/${safeSlug}-${Date.now().toString(36)}`;
-  const wtRoot = path.join(repoPath, ".braid-worktrees");
+  const wtRoot = worktreeRootFor(repoPath);
   const wtPath = path.join(wtRoot, branch.replace("/", "_"));
   fs.mkdirSync(wtRoot, { recursive: true });
   const res = await runGit(repoPath, ["worktree", "add", "-b", branch, wtPath]);

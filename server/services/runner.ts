@@ -4,8 +4,11 @@ import type {
   EffortLevel,
   HandoffMetadata,
   HarnessId,
+  PipelinePreset,
   PipelineStage,
+  Project,
   ProjectRole,
+  UnifiedThread,
   PermissionMode,
   StreamEvent,
   TaskPurpose,
@@ -94,17 +97,55 @@ export class ExecutionRunner {
     private readonly knowledge?: KnowledgeJournalService
   ) {}
 
+  /** Pipelines in flight, by thread: the thread stays "running" between stages too. */
+  private readonly pipelineRuns = new Map<string, { cancelled: boolean }>();
+
   cancelThread(threadId: string): boolean {
+    const pipe = this.pipelineRuns.get(threadId);
+    if (pipe) pipe.cancelled = true; // stops before the next stage
     const ctrl = this.activeControllers.get(threadId);
-    if (!ctrl) return false;
-    ctrl.abort();
-    this.activeControllers.delete(threadId);
+    if (!ctrl && !pipe) return false;
+    if (ctrl) {
+      ctrl.abort();
+      this.activeControllers.delete(threadId);
+    }
     this.db.updateThread(threadId, { status: "idle" });
     return true;
   }
 
+  /** Tells the thread when the engine it asked for was swapped (not installed, over budget). */
+  private noteRouteChange(
+    threadId: string,
+    route: { harness: HarnessId; model: string; reason: string; wasFallback?: boolean; wasDowngraded?: boolean }
+  ): void {
+    if (!route.wasFallback && !route.wasDowngraded) return;
+    const msg = this.db.createMessage({
+      threadId,
+      role: "system",
+      harness: route.harness,
+      model: route.model,
+      content: `⚠️ ${route.reason}`,
+      thinking: null,
+      toolCalls: [],
+      handoffMeta: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      costUsd: 0,
+      durationMs: 0,
+      status: "done",
+    });
+    this.broadcast({
+      type: "system_note",
+      threadId,
+      messageId: msg.id,
+      text: msg.content,
+      timestamp: Date.now(),
+    });
+  }
+
   isRunning(threadId: string): boolean {
-    return this.activeControllers.has(threadId);
+    return this.activeControllers.has(threadId) || this.pipelineRuns.has(threadId);
   }
 
   private getNativeSessionId(threadId: string, harness: HarnessId): string | null {
@@ -140,7 +181,7 @@ export class ExecutionRunner {
     const project = this.db.getProject(thread.projectId);
     if (!project) throw new Error(`Project not found: ${thread.projectId}`);
 
-    if (this.activeControllers.has(thread.id)) {
+    if (this.isRunning(thread.id)) {
       throw new Error("이 스레드에서 이미 에이전트가 실행 중입니다. 중단 후 다시 시도하세요.");
     }
 
@@ -159,6 +200,7 @@ export class ExecutionRunner {
         threadId: thread.id,
         pipelineId: params.pipelineId,
         prompt: trimmed,
+        permissionMode: params.permissionMode,
       });
     }
 
@@ -199,6 +241,7 @@ export class ExecutionRunner {
       explicitModel: params.model,
       explicitEffort: params.effort ?? thread.effort,
     });
+    this.noteRouteChange(thread.id, route);
 
     const prevHarness = thread.activeHarness;
     const prevMessages = this.db.listMessages(thread.id);
@@ -635,6 +678,7 @@ export class ExecutionRunner {
     prompt: string;
     taskId?: string | null;
     scheduleId?: string | null;
+    permissionMode?: PermissionMode;
   }): Promise<{ messageId: string; runId: string; lastText: string; ok: boolean }> {
     const thread = this.db.getThread(params.threadId);
     const pipeline = this.db.getPipeline(params.pipelineId);
@@ -642,6 +686,43 @@ export class ExecutionRunner {
     if (!pipeline) throw new Error(`Pipeline not found: ${params.pipelineId}`);
     const project = this.db.getProject(thread.projectId);
     if (!project) throw new Error(`Project not found: ${thread.projectId}`);
+    if (this.isRunning(thread.id)) {
+      throw new Error("이 스레드에서 이미 에이전트가 실행 중입니다. 중단 후 다시 시도하세요.");
+    }
+    const state = { cancelled: false };
+    this.pipelineRuns.set(thread.id, state);
+    try {
+      return await this.runPipelineStages(thread, project, pipeline, params, state);
+    } finally {
+      this.pipelineRuns.delete(thread.id);
+    }
+  }
+
+  private async runPipelineStages(
+    thread: UnifiedThread,
+    project: Project,
+    pipeline: PipelinePreset,
+    params: {
+      threadId: string;
+      pipelineId: string;
+      prompt: string;
+      taskId?: string | null;
+      scheduleId?: string | null;
+      permissionMode?: PermissionMode;
+    },
+    state: { cancelled: boolean }
+  ): Promise<{ messageId: string; runId: string; lastText: string; ok: boolean }> {
+    // A worktree thread gets its worktree before the first stage, so every stage works in it
+    // (stages are run without per-turn worktree creation).
+    let cwd = thread.worktreePath || project.path;
+    if (thread.useWorktree && !thread.worktreePath) {
+      const wt = await createIsolatedWorktree(project.path, thread.id);
+      if (wt.ok && wt.worktreePath) {
+        cwd = wt.worktreePath;
+        this.db.updateThread(thread.id, { worktreePath: wt.worktreePath });
+      }
+    }
+    const permissionMode = params.permissionMode ?? thread.permissionMode;
 
     this.db.createMessage({
       threadId: thread.id,
@@ -668,6 +749,10 @@ export class ExecutionRunner {
 
     for (let i = 0; i < pipeline.stages.length; i++) {
       const stage = pipeline.stages[i];
+      if (state.cancelled) {
+        allOk = false;
+        break;
+      }
 
       // Conditional escalation check (e.g., Hermes $0 monitor -> only escalate to Claude on [ESCALATE])
       if (stage.onlyIfPreviousMatches) {
@@ -720,6 +805,7 @@ export class ExecutionRunner {
         explicitModel: stageModel,
         explicitEffort: stageEffort,
       });
+      this.noteRouteChange(thread.id, route);
 
       this.broadcast({
         type: "pipeline_stage",
@@ -740,7 +826,7 @@ export class ExecutionRunner {
         const hMeta = stage.compressHandoff
           ? await this.handoff.buildHandoffPacket({
               threadId: thread.id,
-              projectPath: thread.worktreePath || project.path,
+              projectPath: cwd,
               fromHarness: prevHarness,
               toHarness: route.harness,
               toModel: route.model,
@@ -814,13 +900,13 @@ export class ExecutionRunner {
       const res = await this.executeSingleTurn({
         threadId: thread.id,
         projectId: project.id,
-        cwd: thread.worktreePath || project.path,
+        cwd,
         prompt: stagePrompt,
         harness: route.harness,
         model: route.model,
         effort: route.effort,
         purpose: stage.purpose,
-        permissionMode: thread.permissionMode,
+        permissionMode,
         maxBudgetUsd: route.maxBudgetUsd,
         systemAppend: handoffSystemAppend,
         useWorktree: false,
