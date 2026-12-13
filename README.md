@@ -4,6 +4,8 @@
 
 <h1 align="center">Braid</h1>
 
+<p align="center"><b>Out of Claude quota halfway through a task? Switch the thread to Codex, Antigravity or a local model.<br>Braid hands over the context, so the next CLI picks up where the last one stopped.</b></p>
+
 <p align="center">
   <a href="https://github.com/Hong-Iron/braid/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hong-Iron/braid?sort=semver"></a>
   <a href="https://github.com/Hong-Iron/braid/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Hong-Iron/braid/actions/workflows/ci.yml/badge.svg"></a>
@@ -12,10 +14,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="Braid home: contribution graph, calendar and TODOs" width="900">
+  <img src="docs/assets/handoff.gif" alt="Claude adds input validation; one click hands the thread to AGY, which writes and runs the tests" width="900">
 </p>
+<p align="center"><sub>A real run: Claude adds input validation, one click hands the thread to Antigravity, and Antigravity writes and runs the tests. The wait for Antigravity is sped up 5×.</sub></p>
 
-**Token-saving 4-engine multi-agent orchestration cockpit** weaving **Claude Code (`claude`)**, **Antigravity (`agy`)**, **OpenAI Codex (`codex`)**, and **Hermes Agent (`hermes`, local `$0` LLM)** in one local web workspace — preserving every native CLI capability while routing, compressing handoffs, renewing 5-hour quota windows, compounding project knowledge, and verifying every change through a 4-stage Trust Pyramid.
+Braid is a local workspace (web or desktop app) for the coding CLIs you already use: **Claude Code (`claude`)**, **Antigravity (`agy`)**, **OpenAI Codex (`codex`)** and **Hermes Agent (`hermes`, a local model)**. Each one runs as its own CLI with all of its features; Braid keeps the conversation, files and diffs in one thread, so any of them can continue it.
 
 ```mermaid
 flowchart LR
@@ -29,25 +32,23 @@ flowchart LR
 
 ---
 
-## Why Braid? (Empirical Benchmark: With vs Without Braid)
+## How the handoff works
 
-Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using the reproducible benchmark suite (`npm run benchmark`). See [docs/BENCHMARK_AND_COMPLETENESS.md](docs/BENCHMARK_AND_COMPLETENESS.md) for the full methodology and 8-axis completeness rubric.
+- Click another engine in the thread header (or pick it in the composer). Braid builds a handoff packet from the thread: the goal, a distilled recent history, the files touched and a summary of the diff. The next CLI starts from that packet instead of a blank session.
+- The packet is made deterministically by default. A local Hermes model can compress long threads further, at no API cost.
+- Pipelines do the same between stages (for example plan with one engine, code with another).
+- **What it does not do yet:** Braid does not detect a CLI hitting its own usage limit. You switch with one click. In Auto mode, daily budget limits you set in Braid can switch engines for you, and a missing CLI falls back to an installed one. Both leave a note in the thread.
 
-| Metric | Without Braid (Single-CLI Claude) | With Braid (`v0.1.0`) | Delta |
-| --- | --- | --- | --- |
-| **Repo Exploration (64 files)** | `414,252` tok (`$1.2653`) | `4,116` tok (`$0.0000` Hermes + Graphify) | **-99.0% tokens** |
-| **Cross-Harness Handoff (16 turns)** | `10,673` raw tokens | `867` distilled tokens | **-91.9% tokens** |
-| **10-Task Engineering Workday Cost** | `$3.8066` / day | `$0.3429` / day | **-91.0% USD saved** |
-| **Claude 5h / Weekly Quota Load** | `1,146,450` tokens | `46,000` tokens | **-96.0% offloaded** |
-| **Knowledge Retrieval (100 entries)** | Cold re-debugging | `1.03 ms` lookup (`837` tok cap) | **O(1) bounded memory** |
-| **5-Hour Quota Renewal (`07:00–23:00`)** | Manual drift / mid-day blocks | `3` auto renewals/day (`$0.000168`/day) | **Zero quota drift** |
-| **8-Axis Completeness Score** | `22 / 100` | **`100 / 100`** | **+78 points** |
+**About benchmarks:** earlier versions of this README showed savings figures (-91% cost and others). Most of those rested on assumptions in the benchmark script, so they have been removed until real tasks are measured with and without Braid. See [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ---
 
 ## Core Capabilities
 
 - **Home Dashboard (`⌘1`): GitHub-Style Contribution Grass, Calendar & TODOs**
+
+  <img src="docs/screenshots/home.png" alt="Braid home: contribution graph, calendar and TODOs" width="720">
+
   - 53-week GitHub-style activity heatmap unifying sessions, agent runs, completed TODOs, Knowledge Journal entries, and scheduled executions across all 4 harnesses, adapting cleanly to all 6 themes and 4 accents.
   - Interactive monthly calendar synced with the heatmap and active schedules, paired with a persistent SQLite TODO list featuring 1-click delegation to the Tasks Board (`POST /api/todos/:id/send-to-task`).
 - **4 Native CLI Adapters (Zero Capability Loss)**
@@ -57,7 +58,7 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
   - `codex exec --json` / `codex exec resume <thread_id> --json`
   - Live model discovery directly from each CLI's local config (`~/.claude/settings.json`, `~/.hermes/config.yaml`, `~/.codex/config.toml`, and live `agy` catalog) with searchable dropdowns.
 - **Zero-Waste Cross-Harness Handoff (`/handoff`)**
-  - Seamlessly switch any active thread between `Hermes ↔ AGY ↔ Claude ↔ Codex` using a `$0` local Hermes semantic compressor (with deterministic fallback), cutting handoff overhead by **~92%**.
+  - Seamlessly switch any active thread between `Hermes ↔ AGY ↔ Claude ↔ Codex` with a deterministic handoff packet (goal, recent history, touched files, diff summary), optionally compressed by a local Hermes model.
 - **Rolling 5-Hour Quota Window Renewal & Multi-Target Scheduler**
   - Automatically fires ultra-low-token pings (`haiku` / `flash` / `codex-mini-latest`) every `N` minutes (default `302 min = 5h 2m`) strictly inside your configured active hours (e.g. `07:00–23:00`), plus cron & one-shot delivery to Harnesses, Threads, Native Sessions, Telegram/Discord/Slack (`hermes send`), and HTTP Webhooks.
   - Always-visible sidebar HUD tracking remaining **5-hour** & **weekly** quotas across all 4 engines.
@@ -132,6 +133,8 @@ braid --version
 ### Requirements
 
 - One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid detects installed harnesses and falls back gracefully).
+- Release builds exist for macOS on Apple Silicon, Linux x64 and Windows x64. On Intel Macs and Linux ARM, run from source.
+- Linux: the `braid` binary needs `libatomic1`, which minimal images (Docker, cloud VMs) may lack: `sudo apt-get install libatomic1`.
 - From source only: **Node.js 22.13+** (uses the built-in `node:sqlite` module without flags).
 
 ### Run from source
@@ -171,7 +174,7 @@ npm run dev
 
 ---
 
-## Verification & Benchmarks
+## Verification
 
 ```bash
 npm run typecheck           # Strict TypeScript check across server, web, and tests
@@ -182,7 +185,7 @@ npm run verify:pbt          # Stage 3a: fast-check property-based tests
 npm run verify:stress       # Stage 3b: 7,500+ fuzz cases, security attacks & 300-step API state-machine fuzz
 npm run verify:formal       # Stage 4: TLA+ bounded model checking & mathematical proofs
 npm test                    # Core integration test suite
-npm run benchmark           # Reproducible With-Braid vs Without-Braid comparison & completeness rubric
+npm run benchmark           # Component checks (handoff packet size, lookup time); not a with/without measurement
 ```
 
 ---
@@ -202,7 +205,7 @@ Or sync it to all installed CLIs in one click inside **Settings › Projects & M
 ## Documentation
 
 - [FEATURE_MAP.md](FEATURE_MAP.md) — Complete feature-to-file index across UI, API, and server services
-- [docs/BENCHMARK_AND_COMPLETENESS.md](docs/BENCHMARK_AND_COMPLETENESS.md) — Empirical With-vs-Without benchmark, 19 fixed edge cases, and 8-axis completeness rubric
+- [docs/BENCHMARK.md](docs/BENCHMARK.md) — What the benchmark script does and does not show, and the hardening log (19 fixed edge cases)
 - [docs/formal/BraidConcurrency.tla](docs/formal/BraidConcurrency.tla) — TLA+ formal concurrency specification
 
 ---

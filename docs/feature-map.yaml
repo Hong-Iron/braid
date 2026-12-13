@@ -181,7 +181,7 @@ features:
       - "server/services/formal-verify.ts"
       - "scripts/benchmark-compare.ts"
       - "tests/stress-edge.test.ts"
-      - "docs/BENCHMARK_AND_COMPLETENESS.md"
+      - "docs/BENCHMARK.md"
     keyStates:
       - "toggle skill -> runtime prompt injection + SKILL.md disk sync -> graphify build -> trust pyramid audit"
 

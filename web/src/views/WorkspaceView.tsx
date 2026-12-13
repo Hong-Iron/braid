@@ -603,8 +603,13 @@ export function WorkspaceView({
     return { rootThreads: roots, childrenMap: map };
   }, [threads]);
 
+  const promptAddProject = () => {
+    setNewProjError(null);
+    setShowAddProject(true);
+  };
+
   const handleNewThread = async () => {
-    if (!project) return;
+    if (!project) return promptAddProject();
     const created = await api<UnifiedThread>("/api/threads", {
       method: "POST",
       body: JSON.stringify({
@@ -687,6 +692,7 @@ export function WorkspaceView({
     if (!text) return;
 
     let tid = activeThreadId;
+    if (!tid && !project) return promptAddProject();
     if (!tid && project) {
       const created = await api<UnifiedThread>("/api/threads", {
         method: "POST",
@@ -880,12 +886,16 @@ export function WorkspaceView({
               </option>
             ))}
           </select>
-          {project && (
+          {project ? (
             <div
               className="truncate font-mono text-[10.5px] text-ink-3"
               title={project.path}
             >
               {project.path}
+            </div>
+          ) : (
+            <div className="text-[11px] text-ink-3">
+              {tr("Add a project folder to start.", "시작하려면 프로젝트 폴더를 추가하세요.")}
             </div>
           )}
         </div>

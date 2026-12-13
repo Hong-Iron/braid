@@ -1657,3 +1657,18 @@ test("Pipelines on a worktree thread run every stage in one worktree outside the
     for (const d of [dataDir, home, repo]) fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+test("First run does not register the filesystem root or the home folder as a project", () => {
+  const start = process.cwd();
+  for (const dir of [path.parse(start).root, os.homedir()]) {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-seed-"));
+    try {
+      process.chdir(dir);
+      const db = new OrchestratorDB(dataDir);
+      assert.equal(db.listProjects().length, 0, `no project seeded for ${dir}`);
+    } finally {
+      process.chdir(start);
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  }
+});
