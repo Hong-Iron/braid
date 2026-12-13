@@ -31,6 +31,8 @@ import type {
   TaskPurpose,
   TaskStatus,
   ThreadMessage,
+  TodoItem,
+  TodoPriority,
   UnifiedThread,
 } from "./types.js";
 
@@ -401,6 +403,24 @@ export class OrchestratorDB {
         dismissed_at INTEGER NOT NULL,
         PRIMARY KEY (source, session_id)
       );
+
+      CREATE TABLE IF NOT EXISTS todos (
+        id TEXT PRIMARY KEY,
+        project_id TEXT,
+        title TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        due_date TEXT,
+        priority TEXT NOT NULL DEFAULT 'medium',
+        completed INTEGER NOT NULL DEFAULT 0,
+        completed_at INTEGER,
+        linked_task_id TEXT,
+        linked_harness TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_todos_due ON todos(due_date, completed);
+      CREATE INDEX IF NOT EXISTS idx_todos_project ON todos(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_todos_completed_at ON todos(completed_at DESC);
     `);
 
     // Backwards-compatible column migrations for existing DB files
@@ -3109,6 +3129,229 @@ export class OrchestratorDB {
       sharedGlobal: Boolean(row.shared_global),
       autoCaptured: Boolean(row.auto_captured),
       extractionMode: (row.extraction_mode as KnowledgeExtractionMode) ?? "deterministic",
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  // ---- Home TODO List & Daily Activity Signals ----
+  private sanitizeDueDate(raw: unknown): string | null {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+    const [y, m, d] = trimmed.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+    return trimmed;
+  }
+
+  private sanitizeTodoPriority(raw: unknown, fallback: TodoPriority = "medium"): TodoPriority {
+    return raw === "low" || raw === "medium" || raw === "high" ? raw : fallback;
+  }
+
+  listTodos(filters?: {
+    projectId?: string;
+    scope?: "project" | "all";
+    dueDate?: string;
+    completed?: boolean;
+  }): TodoItem[] {
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (filters?.projectId && filters.scope !== "all") {
+      where.push("(project_id = ? OR project_id IS NULL)");
+      params.push(filters.projectId);
+    }
+    if (filters?.dueDate) {
+      const validDue = this.sanitizeDueDate(filters.dueDate);
+      if (validDue) {
+        where.push("due_date = ?");
+        params.push(validDue);
+      }
+    }
+    if (filters?.completed !== undefined) {
+      where.push("completed = ?");
+      params.push(filters.completed ? 1 : 0);
+    }
+
+    const sql = `SELECT * FROM todos${where.length ? ` WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY completed ASC,
+        CASE WHEN due_date IS NULL THEN 1 ELSE 0 END ASC,
+        due_date ASC,
+        CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END ASC,
+        created_at DESC
+      LIMIT 500`;
+    const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
+    return rows.map((r) => this.mapTodo(r));
+  }
+
+  getTodo(id: string): TodoItem | null {
+    const row = this.db.prepare("SELECT * FROM todos WHERE id = ?").get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.mapTodo(row) : null;
+  }
+
+  createTodo(input: {
+    projectId?: string | null;
+    title: string;
+    notes?: string;
+    dueDate?: string | null;
+    priority?: TodoPriority;
+    linkedTaskId?: string | null;
+    linkedHarness?: HarnessId | null;
+  }): TodoItem {
+    const title = String(input.title ?? "").trim().slice(0, 300);
+    if (!title) {
+      throw new Error("TODO 제목이 필요합니다.");
+    }
+    const now = Date.now();
+    const id = newId("todo");
+    const dueDate = this.sanitizeDueDate(input.dueDate);
+    const priority = this.sanitizeTodoPriority(input.priority, "medium");
+    const notes = String(input.notes ?? "").trim().slice(0, 4000);
+    const linkedHarness =
+      input.linkedHarness && ["hermes", "agy", "claude", "codex"].includes(input.linkedHarness)
+        ? input.linkedHarness
+        : null;
+
+    this.db
+      .prepare(
+        `INSERT INTO todos (
+          id, project_id, title, notes, due_date, priority, completed, completed_at,
+          linked_task_id, linked_harness, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.projectId ?? null,
+        title,
+        notes,
+        dueDate,
+        priority,
+        input.linkedTaskId ?? null,
+        linkedHarness,
+        now,
+        now
+      );
+    return this.getTodo(id)!;
+  }
+
+  updateTodo(
+    id: string,
+    patch: Partial<{
+      projectId: string | null;
+      title: string;
+      notes: string;
+      dueDate: string | null;
+      priority: TodoPriority;
+      completed: boolean;
+      linkedTaskId: string | null;
+      linkedHarness: HarnessId | null;
+    }>
+  ): TodoItem | null {
+    const cur = this.getTodo(id);
+    if (!cur) return null;
+
+    const nextTitle =
+      patch.title !== undefined ? String(patch.title).trim().slice(0, 300) || cur.title : cur.title;
+    const nextNotes =
+      patch.notes !== undefined ? String(patch.notes).trim().slice(0, 4000) : cur.notes;
+    const nextDueDate =
+      patch.dueDate !== undefined
+        ? patch.dueDate === null || patch.dueDate === ""
+          ? null
+          : this.sanitizeDueDate(patch.dueDate) ?? cur.dueDate
+        : cur.dueDate;
+    const nextPriority =
+      patch.priority !== undefined
+        ? this.sanitizeTodoPriority(patch.priority, cur.priority)
+        : cur.priority;
+    const nextCompleted = patch.completed !== undefined ? Boolean(patch.completed) : cur.completed;
+    const nextCompletedAt =
+      patch.completed !== undefined
+        ? nextCompleted
+          ? cur.completedAt ?? Date.now()
+          : null
+        : cur.completedAt;
+    const nextLinkedHarness =
+      patch.linkedHarness !== undefined
+        ? patch.linkedHarness && ["hermes", "agy", "claude", "codex"].includes(patch.linkedHarness)
+          ? patch.linkedHarness
+          : null
+        : cur.linkedHarness;
+
+    this.db
+      .prepare(
+        `UPDATE todos SET
+          project_id = ?, title = ?, notes = ?, due_date = ?, priority = ?,
+          completed = ?, completed_at = ?, linked_task_id = ?, linked_harness = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        patch.projectId !== undefined ? patch.projectId : cur.projectId,
+        nextTitle,
+        nextNotes,
+        nextDueDate,
+        nextPriority,
+        nextCompleted ? 1 : 0,
+        nextCompletedAt,
+        patch.linkedTaskId !== undefined ? patch.linkedTaskId : cur.linkedTaskId,
+        nextLinkedHarness,
+        Date.now(),
+        cur.id
+      );
+    return this.getTodo(cur.id);
+  }
+
+  deleteTodo(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM todos WHERE id = ?").run(id);
+    return Number(res.changes) > 0;
+  }
+
+  listCompletedTodoTimestamps(sinceMs: number, projectId?: string): number[] {
+    const rows = projectId
+      ? (this.db
+          .prepare(
+            "SELECT completed_at FROM todos WHERE completed = 1 AND completed_at >= ? AND (project_id = ? OR project_id IS NULL)"
+          )
+          .all(sinceMs, projectId) as Array<{ completed_at: number }>)
+      : (this.db
+          .prepare("SELECT completed_at FROM todos WHERE completed = 1 AND completed_at >= ?")
+          .all(sinceMs) as Array<{ completed_at: number }>);
+    return rows.map((r) => Number(r.completed_at)).filter((n) => Number.isFinite(n) && n > 0);
+  }
+
+  listKnowledgeTimestamps(sinceMs: number, projectId?: string): number[] {
+    const rows = projectId
+      ? (this.db
+          .prepare("SELECT created_at FROM knowledge_entries WHERE created_at >= ? AND project_id = ?")
+          .all(sinceMs, projectId) as Array<{ created_at: number }>)
+      : (this.db
+          .prepare("SELECT created_at FROM knowledge_entries WHERE created_at >= ?")
+          .all(sinceMs) as Array<{ created_at: number }>);
+    return rows.map((r) => Number(r.created_at)).filter((n) => Number.isFinite(n) && n > 0);
+  }
+
+  listScheduleLogTimestamps(sinceMs: number): number[] {
+    const rows = this.db
+      .prepare("SELECT executed_at FROM schedule_logs WHERE executed_at >= ?")
+      .all(sinceMs) as Array<{ executed_at: number }>;
+    return rows.map((r) => Number(r.executed_at)).filter((n) => Number.isFinite(n) && n > 0);
+  }
+
+  private mapTodo(row: Record<string, unknown>): TodoItem {
+    return {
+      id: String(row.id),
+      projectId: row.project_id ? String(row.project_id) : null,
+      title: String(row.title ?? ""),
+      notes: String(row.notes ?? ""),
+      dueDate: row.due_date ? String(row.due_date) : null,
+      priority: this.sanitizeTodoPriority(row.priority, "medium"),
+      completed: Boolean(row.completed),
+      completedAt: row.completed_at !== null && row.completed_at !== undefined ? Number(row.completed_at) : null,
+      linkedTaskId: row.linked_task_id ? String(row.linked_task_id) : null,
+      linkedHarness: row.linked_harness ? (String(row.linked_harness) as HarnessId) : null,
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at),
     };

@@ -858,3 +858,128 @@ test("STRESS 8: 300-iteration randomized API state-machine fuzz loop produces ZE
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test("STRESS 9: Home GitHub-style contribution heatmap & persistent TODO manager edge cases, grass linkage, and task delegation", async () => {
+  const dataDir = makeTempDir();
+  const repoDir = makeTempDir();
+  const { server, scheduler, db } = createBraidServer({ dataDir, startScheduler: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const proj = db.createProject({ name: "Home Test Repo", path: repoDir });
+
+    // 1. Empty title rejected cleanly with 400
+    const emptyRes = await fetch(`${base}/api/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "   " }),
+    });
+    assert.equal(emptyRes.status, 400);
+
+    // 2. Impossible calendar date (2026-02-31) and invalid priority are safely sanitized
+    const weirdRes = await fetch(`${base}/api/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: proj.id,
+        title: "Ship Home Heatmap",
+        dueDate: "2026-02-31",
+        priority: "critical-ultra",
+      }),
+    });
+    assert.equal(weirdRes.status, 201);
+    const weirdTodo = (await weirdRes.json()) as {
+      id: string;
+      dueDate: string | null;
+      priority: string;
+      completed: boolean;
+    };
+    assert.equal(weirdTodo.dueDate, null, "Impossible calendar date must be sanitized to null");
+    assert.equal(weirdTodo.priority, "medium", "Invalid priority must default to medium");
+    assert.equal(weirdTodo.completed, false);
+
+    // 3. Baseline today activity before completing TODO (both global All-Projects 365d AND project-scoped 90d)
+    const globalActRes = await fetch(`${base}/api/home/activity?days=365&refresh=1`);
+    assert.equal(globalActRes.status, 200, "Global 365d heatmap must return HTTP 200");
+    const globalAct = (await globalActRes.json()) as { entries: Array<{ date: string }> };
+    assert.ok(globalAct.entries.length >= 365);
+
+    const beforeActRes = await fetch(
+      `${base}/api/home/activity?days=90&projectId=${encodeURIComponent(proj.id)}&refresh=1`
+    );
+    assert.equal(beforeActRes.status, 200);
+    const beforeAct = (await beforeActRes.json()) as {
+      days: number;
+      startDate: string;
+      endDate: string;
+      currentStreak: number;
+      longestStreak: number;
+      activeDays: number;
+      entries: Array<{ date: string; count: number; level: number; todosCompleted: number }>;
+    };
+    assert.ok(beforeAct.entries.length >= 90);
+    const [sy, sm, sd] = beforeAct.startDate.split("-").map(Number);
+    assert.equal(new Date(sy, sm - 1, sd).getDay(), 0, "Heatmap must start cleanly on Sunday");
+    const todayBefore = beforeAct.entries[beforeAct.entries.length - 1];
+
+    // 4. Complete the TODO -> must immediately increment today's grass count & todosCompleted!
+    const doneRes = await fetch(`${base}/api/todos/${weirdTodo.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ completed: true, dueDate: todayBefore.date, priority: "high" }),
+    });
+    assert.equal(doneRes.status, 200);
+    const doneTodo = (await doneRes.json()) as {
+      completed: boolean;
+      completedAt: number | null;
+      dueDate: string | null;
+      priority: string;
+    };
+    assert.equal(doneTodo.completed, true);
+    assert.ok(doneTodo.completedAt && doneTodo.completedAt > 0);
+    assert.equal(doneTodo.dueDate, todayBefore.date);
+    assert.equal(doneTodo.priority, "high");
+
+    const afterActRes = await fetch(
+      `${base}/api/home/activity?days=90&projectId=${encodeURIComponent(proj.id)}`
+    );
+    assert.equal(afterActRes.status, 200);
+    const afterAct = (await afterActRes.json()) as typeof beforeAct;
+    const todayAfter = afterAct.entries[afterAct.entries.length - 1];
+    assert.equal(todayAfter.todosCompleted, todayBefore.todosCompleted + 1);
+    assert.equal(todayAfter.count, todayBefore.count + 1);
+    assert.ok(todayAfter.level >= 1 && todayAfter.level <= 4);
+    assert.ok(afterAct.currentStreak >= 1);
+    assert.ok(afterAct.currentStreak <= afterAct.longestStreak);
+    assert.ok(afterAct.longestStreak <= afterAct.activeDays);
+
+    // 5. Send TODO to Mission Control Task (idempotent on second call)
+    const send1 = await fetch(`${base}/api/todos/${weirdTodo.id}/send-to-task`, { method: "POST" });
+    assert.equal(send1.status, 201);
+    const s1Body = (await send1.json()) as {
+      todo: { linkedTaskId: string | null };
+      task: { id: string };
+      alreadyLinked: boolean;
+    };
+    assert.equal(s1Body.alreadyLinked, false);
+    assert.equal(s1Body.todo.linkedTaskId, s1Body.task.id);
+
+    const send2 = await fetch(`${base}/api/todos/${weirdTodo.id}/send-to-task`, { method: "POST" });
+    assert.equal(send2.status, 200);
+    const s2Body = (await send2.json()) as { alreadyLinked: boolean; task: { id: string } };
+    assert.equal(s2Body.alreadyLinked, true);
+    assert.equal(s2Body.task.id, s1Body.task.id);
+
+    // 6. Delete TODO cleanly
+    const delTodoRes = await fetch(`${base}/api/todos/${weirdTodo.id}`, { method: "DELETE" });
+    assert.equal(delTodoRes.status, 200);
+    assert.equal(db.getTodo(weirdTodo.id), null);
+  } finally {
+    scheduler.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});

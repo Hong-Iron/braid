@@ -32,6 +32,9 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
 
 ## Core Capabilities
 
+- **Home Dashboard (`⌘1`): GitHub-Style Contribution Grass, Calendar & TODOs**
+  - 53-week GitHub-style activity heatmap unifying sessions, agent runs, completed TODOs, Knowledge Journal entries, and scheduled executions across all 4 harnesses, adapting cleanly to all 6 themes and 4 accents.
+  - Interactive monthly calendar synced with the heatmap and active schedules, paired with a persistent SQLite TODO list featuring 1-click delegation to the Tasks Board (`POST /api/todos/:id/send-to-task`).
 - **4 Native CLI Adapters (Zero Capability Loss)**
   - `claude -p --output-format stream-json --verbose --include-partial-messages`
   - `hermes chat --query-file - --oneshot --format stream-json`

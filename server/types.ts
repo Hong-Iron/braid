@@ -802,6 +802,51 @@ export interface FilePreviewResponse {
   content: string;
 }
 
+export type TodoPriority = "low" | "medium" | "high";
+
+export interface TodoItem {
+  id: string;
+  projectId: string | null;
+  title: string;
+  notes: string;
+  dueDate: string | null; // YYYY-MM-DD
+  priority: TodoPriority;
+  completed: boolean;
+  completedAt: number | null;
+  linkedTaskId: string | null;
+  linkedHarness: HarnessId | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ActivityHeatmapDay {
+  date: string; // YYYY-MM-DD
+  count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+  sessionsCount: number;
+  runsCount: number;
+  todosCompleted: number;
+  knowledgeCount: number;
+  scheduleRuns: number;
+  totalTokens: number;
+  savedUsd: number;
+  byHarness: Record<HarnessId, number>;
+}
+
+export interface ActivityHeatmapResponse {
+  days: number;
+  startDate: string;
+  endDate: string;
+  totalContributions: number;
+  activeDays: number;
+  currentStreak: number;
+  longestStreak: number;
+  totalTokens: number;
+  totalSavedUsd: number;
+  maxDayCount: number;
+  entries: ActivityHeatmapDay[];
+}
+
 export interface StreamEvent {
   type:
     | "init"

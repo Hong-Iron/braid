@@ -2,9 +2,28 @@ version: 1
 app: Braid
 description: "Token-saving 4-harness (Hermes, AGY, Claude, Codex) orchestration cockpit"
 features:
+  - id: home-dashboard
+    name: "홈 대시보드 (깃허브식 잔디심기 · 캘린더 · TODO 리스트)"
+    shortcut: "Cmd+1"
+    entryComponent: "web/src/views/HomeView.tsx"
+    relatedComponents:
+      - "web/src/components/Sidebar.tsx"
+    apiEndpoints:
+      - "GET /api/home/activity"
+      - "GET /api/todos"
+      - "POST /api/todos"
+      - "PATCH /api/todos/:id"
+      - "DELETE /api/todos/:id"
+      - "POST /api/todos/:id/send-to-task"
+    coreServices:
+      - "server/services/telemetry.ts"
+      - "server/db.ts"
+    keyStates:
+      - "load 365d heatmap + calendar + todos -> toggle todo -> live grass cell update | send to task"
+
   - id: workspace
     name: "통합 워크스페이스 & 병렬 서브 세션"
-    shortcut: "Cmd+1"
+    shortcut: "Cmd+2"
     entryComponent: "web/src/views/WorkspaceView.tsx"
     relatedComponents:
       - "web/src/components/MarkdownView.tsx"

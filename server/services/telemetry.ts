@@ -3,7 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OrchestratorDB } from "../db.js";
-import type { HarnessId, NativeSessionSummary } from "../types.js";
+import type {
+  ActivityHeatmapDay,
+  ActivityHeatmapResponse,
+  HarnessId,
+  NativeSessionSummary,
+} from "../types.js";
 import { CLAUDE_SONNET_BASELINE, estimateCostUsd } from "./router.js";
 
 export interface DailySeriesPoint {
@@ -100,7 +105,12 @@ function dayKey(tsMs: number): string {
 }
 
 export class TelemetryService {
-  private cache: { expiresAt: number; samples: RawUsageSample[]; counts: TelemetryOverview["sources"] } | null = null;
+  private cache: {
+    expiresAt: number;
+    windowDays: number;
+    samples: RawUsageSample[];
+    counts: TelemetryOverview["sources"];
+  } | null = null;
 
   constructor(private readonly db: OrchestratorDB) {}
 
@@ -479,7 +489,7 @@ export class TelemetryService {
            FROM sessions
            WHERE COALESCE(last_activity_at, ended_at, started_at) >= ?
            ORDER BY last_ts DESC
-           LIMIT 180`
+           LIMIT 360`
         )
         .all(cutoffSec) as Record<string, unknown>[];
 
@@ -576,7 +586,7 @@ export class TelemetryService {
           `SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris
            FROM conversation_summaries
            ORDER BY last_modified_time DESC
-           LIMIT 120`
+           LIMIT 300`
         )
         .all() as Record<string, unknown>[];
 
@@ -766,8 +776,12 @@ export class TelemetryService {
     const now = Date.now();
     const cutoffMs = now - windowDays * 86_400_000;
 
-    if (!force && this.cache && this.cache.expiresAt > now) {
-      return { samples: this.cache.samples, counts: this.cache.counts };
+    if (!force && this.cache && this.cache.expiresAt > now && this.cache.windowDays >= windowDays) {
+      const filtered =
+        this.cache.windowDays === windowDays
+          ? this.cache.samples
+          : this.cache.samples.filter((s) => s.timestampMs >= cutoffMs);
+      return { samples: filtered, counts: this.cache.counts };
     }
 
     const claude = this.scanClaudeJsonl(cutoffMs);
@@ -811,8 +825,153 @@ export class TelemetryService {
       orchestratorSubSessions: orchSubs,
     };
 
-    this.cache = { expiresAt: now + 15_000, samples, counts };
+    this.cache = { expiresAt: now + 15_000, windowDays, samples, counts };
     return { samples, counts };
+  }
+
+  getActivityHeatmap(
+    rawDays = 365,
+    opts?: { projectId?: string; force?: boolean }
+  ): ActivityHeatmapResponse {
+    const days = Math.max(30, Math.min(371, Math.round(Number.isFinite(rawDays) ? rawDays : 365)));
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    // Align start date cleanly to Sunday so the GitHub-style 7-row grid aligns week by week
+    const rawStart = new Date(today.getTime() - (days - 1) * 86_400_000);
+    const startDateObj = new Date(rawStart.getTime() - rawStart.getDay() * 86_400_000);
+    const spanDays = Math.round((today.getTime() - startDateObj.getTime()) / 86_400_000) + 1;
+    const cutoffMs = startDateObj.getTime();
+
+    const { samples } = this.getSamples(spanDays + 2, Boolean(opts?.force));
+    const projectPath = opts?.projectId ? this.db.getProject(opts.projectId)?.path ?? null : null;
+    const normalizedProjPath = projectPath ? path.resolve(projectPath) : null;
+
+    const buckets = new Map<string, ActivityHeatmapDay>();
+    const orderedKeys: string[] = [];
+    for (let i = 0; i < spanDays; i++) {
+      const dk = dayKey(startDateObj.getTime() + i * 86_400_000);
+      orderedKeys.push(dk);
+      buckets.set(dk, {
+        date: dk,
+        count: 0,
+        level: 0,
+        sessionsCount: 0,
+        runsCount: 0,
+        todosCompleted: 0,
+        knowledgeCount: 0,
+        scheduleRuns: 0,
+        totalTokens: 0,
+        savedUsd: 0,
+        byHarness: { hermes: 0, agy: 0, claude: 0, codex: 0 },
+      });
+    }
+
+    for (const s of samples) {
+      if (s.timestampMs < cutoffMs) continue;
+      if (normalizedProjPath && s.cwd) {
+        const resolvedCwd = path.resolve(s.cwd);
+        if (resolvedCwd !== normalizedProjPath && !resolvedCwd.startsWith(normalizedProjPath + path.sep)) {
+          continue;
+        }
+      }
+      const dk = dayKey(s.timestampMs);
+      const bucket = buckets.get(dk);
+      if (!bucket) continue;
+      if (s.source === "orchestrator") {
+        bucket.runsCount += 1;
+      } else {
+        bucket.sessionsCount += 1;
+      }
+      bucket.count += 1;
+      bucket.byHarness[s.harness] = (bucket.byHarness[s.harness] ?? 0) + 1;
+      bucket.totalTokens += s.inputTokens + s.outputTokens;
+      bucket.savedUsd = Number((bucket.savedUsd + s.savedUsd).toFixed(4));
+    }
+
+    for (const ts of this.db.listCompletedTodoTimestamps(cutoffMs, opts?.projectId)) {
+      const bucket = buckets.get(dayKey(ts));
+      if (!bucket) continue;
+      bucket.todosCompleted += 1;
+      bucket.count += 1;
+    }
+
+    for (const ts of this.db.listKnowledgeTimestamps(cutoffMs, opts?.projectId)) {
+      const bucket = buckets.get(dayKey(ts));
+      if (!bucket) continue;
+      bucket.knowledgeCount += 1;
+      bucket.count += 1;
+    }
+
+    if (!opts?.projectId) {
+      for (const ts of this.db.listScheduleLogTimestamps(cutoffMs)) {
+        const bucket = buckets.get(dayKey(ts));
+        if (!bucket) continue;
+        bucket.scheduleRuns += 1;
+        bucket.count += 1;
+      }
+    }
+
+    const entries = orderedKeys.map((k) => buckets.get(k)!);
+    const nonZeroCounts = entries
+      .map((e) => e.count)
+      .filter((c) => c > 0)
+      .sort((a, b) => a - b);
+
+    const maxDayCount = nonZeroCounts.length > 0 ? nonZeroCounts[nonZeroCounts.length - 1] : 0;
+    const p95 =
+      nonZeroCounts.length > 0
+        ? nonZeroCounts[Math.min(nonZeroCounts.length - 1, Math.floor(nonZeroCounts.length * 0.92))]
+        : 0;
+    const scaleBase = Math.max(4, p95 || maxDayCount);
+
+    let totalContributions = 0;
+    let activeDays = 0;
+    let totalTokens = 0;
+    let totalSavedUsd = 0;
+    let longestStreak = 0;
+    let runningStreak = 0;
+
+    for (const entry of entries) {
+      if (entry.count > 0) {
+        activeDays += 1;
+        runningStreak += 1;
+        if (runningStreak > longestStreak) longestStreak = runningStreak;
+        const ratio = entry.count / scaleBase;
+        entry.level = ratio >= 0.85 ? 4 : ratio >= 0.55 ? 3 : ratio >= 0.25 ? 2 : 1;
+      } else {
+        runningStreak = 0;
+        entry.level = 0;
+      }
+      totalContributions += entry.count;
+      totalTokens += entry.totalTokens;
+      totalSavedUsd += entry.savedUsd;
+    }
+
+    // Current streak: count backwards from today (or yesterday if today hasn't logged activity yet)
+    let currentStreak = 0;
+    let idx = entries.length - 1;
+    if (idx >= 0 && entries[idx].count === 0) {
+      idx -= 1;
+    }
+    while (idx >= 0 && entries[idx].count > 0) {
+      currentStreak += 1;
+      idx -= 1;
+    }
+
+    return {
+      days: spanDays,
+      startDate: orderedKeys[0] ?? dayKey(startDateObj.getTime()),
+      endDate: orderedKeys[orderedKeys.length - 1] ?? dayKey(today.getTime()),
+      totalContributions,
+      activeDays,
+      currentStreak,
+      longestStreak,
+      totalTokens,
+      totalSavedUsd: Number(totalSavedUsd.toFixed(4)),
+      maxDayCount,
+      entries,
+    };
   }
 
   getOverview(windowDays = 14, force = false): TelemetryOverview {

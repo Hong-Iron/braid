@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar, type NavTab } from "./components/Sidebar";
 import { FileViewerProvider } from "./components/FileViewerModal";
+import { HomeView } from "./views/HomeView";
 import { WorkspaceView } from "./views/WorkspaceView";
 import { TasksView } from "./views/TasksView";
 import { SchedulerView } from "./views/SchedulerView";
@@ -27,6 +28,7 @@ import type {
 } from "./types";
 
 const TAB_KEYS: NavTab[] = [
+  "home",
   "workspace",
   "tasks",
   "scheduler",
@@ -36,11 +38,10 @@ const TAB_KEYS: NavTab[] = [
   "skills",
   "knowledge",
   "projects",
-  "settings",
 ];
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>("workspace");
+  const [activeTab, setActiveTab] = useState<NavTab>("home");
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -173,10 +174,15 @@ export function App() {
     return () => mq.removeEventListener("change", listener);
   }, [settings]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl + 1..9, 0
+  // Global keyboard shortcuts: Cmd/Ctrl + 1..9, 0, and Cmd/Ctrl + , (Settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        if (e.key === ",") {
+          e.preventDefault();
+          setActiveTab("settings");
+          return;
+        }
         const idx = e.key === "0" ? 9 : Number(e.key) - 1;
         if (idx >= 0 && idx < TAB_KEYS.length) {
           e.preventDefault();
@@ -271,6 +277,15 @@ export function App() {
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+        {activeTab === "home" && (
+          <HomeView
+            project={selectedProject}
+            projects={projects}
+            lastEvent={lastEvent}
+            onNavigate={setActiveTab}
+          />
+        )}
+
         {activeTab === "workspace" && (
           <WorkspaceView
             project={selectedProject}

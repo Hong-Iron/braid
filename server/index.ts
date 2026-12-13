@@ -1622,6 +1622,128 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
     res.json(knowledge.buildInjectionPrompt(proj.id, samplePrompt));
   });
 
+  // ---- Home Activity Heatmap & Persistent TODO Manager ----
+  app.get("/api/home/activity", (req, res) => {
+    const days = clampFiniteNumber(req.query.days, 365, 30, 371);
+    const projectId =
+      typeof req.query.projectId === "string" && req.query.projectId.trim()
+        ? req.query.projectId.trim()
+        : undefined;
+    const force = req.query.refresh === "1";
+    res.json(telemetry.getActivityHeatmap(days, { projectId, force }));
+  });
+
+  app.get("/api/todos", (req, res) => {
+    const projectId =
+      typeof req.query.projectId === "string" && req.query.projectId.trim()
+        ? req.query.projectId.trim()
+        : undefined;
+    const scope = req.query.scope === "all" ? "all" : "project";
+    const dueDate =
+      typeof req.query.dueDate === "string" && req.query.dueDate.trim()
+        ? req.query.dueDate.trim()
+        : undefined;
+    const completed =
+      req.query.completed === "true" || req.query.completed === "1"
+        ? true
+        : req.query.completed === "false" || req.query.completed === "0"
+          ? false
+          : undefined;
+    res.json(db.listTodos({ projectId, scope, dueDate, completed }));
+  });
+
+  app.post("/api/todos", (req, res) => {
+    try {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const title = String(body.title ?? "").trim();
+      if (!title) {
+        res.status(400).json({ error: "TODO 제목이 필요합니다." });
+        return;
+      }
+      const created = db.createTodo({
+        projectId:
+          typeof body.projectId === "string" && body.projectId.trim()
+            ? body.projectId.trim()
+            : null,
+        title,
+        notes: typeof body.notes === "string" ? body.notes : "",
+        dueDate: typeof body.dueDate === "string" ? body.dueDate : null,
+        priority: body.priority,
+        linkedHarness:
+          typeof body.linkedHarness === "string" && VALID_HARNESSES.has(body.linkedHarness as HarnessId)
+            ? (body.linkedHarness as HarnessId)
+            : null,
+      });
+      res.status(201).json(created);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.patch("/api/todos/:id", (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const updated = db.updateTodo(req.params.id, {
+      projectId:
+        body.projectId !== undefined
+          ? typeof body.projectId === "string" && body.projectId.trim()
+            ? body.projectId.trim()
+            : null
+          : undefined,
+      title: body.title !== undefined ? String(body.title) : undefined,
+      notes: body.notes !== undefined ? String(body.notes) : undefined,
+      dueDate: body.dueDate !== undefined ? (body.dueDate === null ? null : String(body.dueDate)) : undefined,
+      priority: body.priority,
+      completed: body.completed !== undefined ? Boolean(body.completed) : undefined,
+      linkedTaskId:
+        body.linkedTaskId !== undefined
+          ? body.linkedTaskId
+            ? String(body.linkedTaskId)
+            : null
+          : undefined,
+      linkedHarness: body.linkedHarness,
+    });
+    if (!updated) {
+      res.status(404).json({ error: "Todo not found" });
+      return;
+    }
+    res.json(updated);
+  });
+
+  app.delete("/api/todos/:id", (req, res) => {
+    res.json({ ok: db.deleteTodo(req.params.id) });
+  });
+
+  app.post("/api/todos/:id/send-to-task", (req, res) => {
+    const todo = db.getTodo(req.params.id);
+    if (!todo) {
+      res.status(404).json({ error: "Todo not found" });
+      return;
+    }
+    const pid = todo.projectId || db.listProjects()[0]?.id;
+    if (!pid) {
+      res.status(400).json({ error: "프로젝트가 필요합니다." });
+      return;
+    }
+    if (todo.linkedTaskId) {
+      const existingTask = db.getTask(todo.linkedTaskId);
+      if (existingTask) {
+        res.json({ todo, task: existingTask, alreadyLinked: true });
+        return;
+      }
+    }
+    const task = db.createTask({
+      projectId: pid,
+      title: todo.title,
+      description: todo.notes || (todo.dueDate ? `Due date: ${todo.dueDate}` : "Created from Home TODO"),
+      priority: todo.priority,
+      purpose: "code",
+      harness: todo.linkedHarness ?? undefined,
+      status: todo.completed ? "done" : "backlog",
+    });
+    const updatedTodo = db.updateTodo(todo.id, { linkedTaskId: task.id }) ?? todo;
+    res.status(201).json({ todo: updatedTodo, task, alreadyLinked: false });
+  });
+
   // ---- Telemetry & Unified Sessions ----
   app.get("/api/telemetry/overview", (req, res) => {
     const days = Math.min(90, Math.max(1, Number(req.query.days ?? 14)));

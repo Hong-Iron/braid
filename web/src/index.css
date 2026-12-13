@@ -302,6 +302,28 @@
   border-radius: 10px;
 }
 
+/* GitHub-style Contribution Heatmap semantic ramp (adapts to all 6 themes & 4 accents) */
+.heat-cell-0 {
+  background-color: var(--bg-raised);
+  border: 1px solid var(--border-hairline);
+}
+.heat-cell-1 {
+  background-color: color-mix(in srgb, var(--accent-color) 24%, var(--bg-raised));
+  border: 1px solid color-mix(in srgb, var(--accent-color) 32%, transparent);
+}
+.heat-cell-2 {
+  background-color: color-mix(in srgb, var(--accent-color) 48%, var(--bg-raised));
+  border: 1px solid color-mix(in srgb, var(--accent-color) 54%, transparent);
+}
+.heat-cell-3 {
+  background-color: color-mix(in srgb, var(--accent-color) 74%, var(--bg-raised));
+  border: 1px solid color-mix(in srgb, var(--accent-color) 78%, transparent);
+}
+.heat-cell-4 {
+  background-color: var(--accent-color);
+  border: 1px solid color-mix(in srgb, var(--accent-color) 90%, var(--text-primary));
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

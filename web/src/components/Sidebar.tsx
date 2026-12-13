@@ -5,6 +5,7 @@ import {
   Clock,
   FolderGit2,
   History,
+  Home,
   KanbanSquare,
   MessageSquareCode,
   Settings,
@@ -16,6 +17,7 @@ import { useI18n } from "../lib/i18n";
 import { QuotaCornerWidget } from "./QuotaCornerWidget";
 
 export type NavTab =
+  | "home"
   | "workspace"
   | "tasks"
   | "scheduler"
@@ -46,18 +48,20 @@ const NAV_ITEMS: Array<{
   id: NavTab;
   en: string;
   ko: string;
+  shortcut: string;
   icon: typeof MessageSquareCode;
 }> = [
-  { id: "workspace", en: "Workspace", ko: "워크스페이스", icon: MessageSquareCode },
-  { id: "tasks", en: "Tasks Board", ko: "테스크 보드", icon: KanbanSquare },
-  { id: "scheduler", en: "Scheduler", ko: "예약 스케줄러", icon: Clock },
-  { id: "telemetry", en: "Tokens & Cost", ko: "토큰 · 비용 분석", icon: Activity },
-  { id: "routing", en: "Roles & Pipelines", ko: "역할 · 파이프라인", icon: Sliders },
-  { id: "sessions", en: "Sessions", ko: "통합 세션 탐색", icon: History },
-  { id: "skills", en: "Skills & Verify", ko: "스킬 · 그래프", icon: Blocks },
-  { id: "knowledge", en: "Knowledge Journal", ko: "지식 저널", icon: BookOpen },
-  { id: "projects", en: "Projects & MCP", ko: "프로젝트 · MCP", icon: FolderGit2 },
-  { id: "settings", en: "Settings", ko: "설정", icon: Settings },
+  { id: "home", en: "Home", ko: "홈", shortcut: "⌘1", icon: Home },
+  { id: "workspace", en: "Workspace", ko: "워크스페이스", shortcut: "⌘2", icon: MessageSquareCode },
+  { id: "tasks", en: "Tasks Board", ko: "테스크 보드", shortcut: "⌘3", icon: KanbanSquare },
+  { id: "scheduler", en: "Scheduler", ko: "예약 스케줄러", shortcut: "⌘4", icon: Clock },
+  { id: "telemetry", en: "Tokens & Cost", ko: "토큰 · 비용 분석", shortcut: "⌘5", icon: Activity },
+  { id: "routing", en: "Roles & Pipelines", ko: "역할 · 파이프라인", shortcut: "⌘6", icon: Sliders },
+  { id: "sessions", en: "Sessions", ko: "통합 세션 탐색", shortcut: "⌘7", icon: History },
+  { id: "skills", en: "Skills & Verify", ko: "스킬 · 그래프", shortcut: "⌘8", icon: Blocks },
+  { id: "knowledge", en: "Knowledge Journal", ko: "지식 저널", shortcut: "⌘9", icon: BookOpen },
+  { id: "projects", en: "Projects & MCP", ko: "프로젝트 · MCP", shortcut: "⌘0", icon: FolderGit2 },
+  { id: "settings", en: "Settings", ko: "설정", shortcut: "⌘,", icon: Settings },
 ];
 
 /** Minimal woven braid mark — adapts cleanly to dark and light themes via currentColor. */
@@ -154,7 +158,7 @@ export function Sidebar({
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-2.5 space-y-0.5">
-        {NAV_ITEMS.map((item, idx) => {
+        {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -176,7 +180,7 @@ export function Sidebar({
               <span className="flex-1 truncate text-[13.5px] font-medium">
                 {tr(item.en, item.ko)}
               </span>
-              <kbd className="keycap">⌘{idx === 9 ? "0" : idx + 1}</kbd>
+              <kbd className="keycap">{item.shortcut}</kbd>
             </button>
           );
         })}
