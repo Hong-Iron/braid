@@ -983,3 +983,211 @@ test("STRESS 9: Home GitHub-style contribution heatmap & persistent TODO manager
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test("STRESS 10: Local-only guard blocks cross-site HTTP/WebSocket callers and DNS-rebinding hosts while allowing the UI and local CLIs", async () => {
+  const http = await import("node:http");
+  const { WebSocket } = await import("ws");
+  const { checkLocalRequest, isLoopbackHostHeader, isLoopbackOrigin } = await import(
+    "../server/services/local-guard.js"
+  );
+
+  // Pure checks
+  for (const host of ["127.0.0.1:4310", "localhost:5173", "[::1]:4310", "app.localhost", "LOCALHOST"]) {
+    assert.equal(isLoopbackHostHeader(host), true, host);
+  }
+  for (const host of [undefined, "", "evil.com", "127.0.0.1.evil.com:4310", "localhost.evil.com", "192.168.0.10:4310"]) {
+    assert.equal(isLoopbackHostHeader(host), false, String(host));
+  }
+  for (const origin of ["http://127.0.0.1:4310", "http://localhost:5173", "https://localhost"]) {
+    assert.equal(isLoopbackOrigin(origin), true, origin);
+  }
+  for (const origin of ["null", "https://evil.com", "http://127.0.0.1.nip.io", "file://", "chrome-extension://abc"]) {
+    assert.equal(isLoopbackOrigin(origin), false, origin);
+  }
+  fc.assert(
+    fc.property(fc.domain(), (domain) => {
+      fc.pre(!domain.endsWith("localhost"));
+      assert.notEqual(checkLocalRequest({ host: "127.0.0.1:4310", origin: `https://${domain}` }), null);
+      assert.notEqual(checkLocalRequest({ host: `${domain}:4310` }), null);
+    }),
+    { numRuns: 300 }
+  );
+
+  const dataDir = makeTempDir();
+  const { server, scheduler } = createBraidServer({ dataDir, startScheduler: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+
+  const request = (method: string, urlPath: string, headers: Record<string, string>, body?: string) =>
+    new Promise<{ status: number; body: string; acao?: string }>((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, method, path: urlPath, headers }, (res) => {
+        let data = "";
+        res.on("data", (c) => (data += c));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            body: data,
+            acao: res.headers["access-control-allow-origin"] as string | undefined,
+          })
+        );
+      });
+      req.on("error", reject);
+      if (body) req.write(body);
+      req.end();
+    });
+
+  const wsOpens = (origin?: string) =>
+    new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, origin ? { origin } : {});
+      ws.on("open", () => {
+        ws.close();
+        resolve(true);
+      });
+      ws.on("error", () => resolve(false));
+    });
+
+  try {
+    const local = `127.0.0.1:${port}`;
+    const todo = JSON.stringify({ title: "guard check" });
+
+    // Allowed: local CLI (no Origin), same-origin UI, Vite dev origin
+    assert.equal((await request("GET", "/api/health", { Host: local })).status, 200);
+    assert.equal(
+      (await request("POST", "/api/todos", { Host: local, Origin: `http://${local}`, "Content-Type": "application/json" }, todo)).status < 400,
+      true
+    );
+    const dev = await request("GET", "/api/health", { Host: local, Origin: "http://localhost:5173" });
+    assert.equal(dev.status, 200);
+    assert.equal(dev.acao, "http://localhost:5173");
+
+    // Blocked: cross-site origin (CSRF), opaque origin, DNS rebinding host, cross-site fetch metadata
+    const evil = await request("POST", "/api/todos", { Host: local, Origin: "https://evil.example", "Content-Type": "application/json" }, todo);
+    assert.equal(evil.status, 403);
+    assert.equal(evil.acao, undefined);
+    assert.equal((await request("POST", "/api/todos", { Host: local, Origin: "null", "Content-Type": "text/plain" }, todo)).status, 403);
+    assert.equal((await request("GET", "/api/health", { Host: `rebind.evil.example:${port}` })).status, 403);
+    assert.equal((await request("GET", "/api/files/read", { Host: local, "Sec-Fetch-Site": "cross-site" })).status, 403);
+    const preflight = await request("OPTIONS", "/api/threads", {
+      Host: local,
+      Origin: "https://evil.example",
+      "Access-Control-Request-Method": "POST",
+    });
+    assert.equal(preflight.status, 403);
+
+    // WebSocket: local clients and loopback origins connect, foreign origins are refused
+    assert.equal(await wsOpens(), true);
+    assert.equal(await wsOpens(`http://${local}`), true);
+    assert.equal(await wsOpens("https://evil.example"), false);
+  } finally {
+    scheduler.stop();
+    server.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("STRESS 11: Incremental JSONL tail cache reads only appended bytes, holds partial lines, survives truncation, and never splits UTF-8", async () => {
+  const { JsonlTailCache, FileResultCache } = await import("../server/services/file-scan-cache.js");
+  const dir = makeTempDir("braid-tail-");
+  const file = path.join(dir, "s.jsonl");
+  let parses = 0;
+  const cache = new JsonlTailCache<string>((line) => {
+    parses++;
+    const obj = JSON.parse(line) as { v: string };
+    return obj.v;
+  });
+  try {
+    fs.writeFileSync(file, `${JSON.stringify({ v: "a" })}\n${JSON.stringify({ v: "한글🙂" })}\n`);
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["a", "한글🙂"]);
+    assert.equal(parses, 2);
+
+    // Unchanged file: no re-parse
+    await cache.read(file, fs.statSync(file));
+    assert.equal(parses, 2);
+
+    // A partial trailing line is held back until it is completed
+    fs.appendFileSync(file, '{"v":"par');
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["a", "한글🙂"]);
+    fs.appendFileSync(file, 'tial"}\n');
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["a", "한글🙂", "partial"]);
+    assert.equal(parses, 3);
+
+    // Truncated / rewritten file is re-read from the start
+    fs.writeFileSync(file, `${JSON.stringify({ v: "z" })}\n`);
+    assert.deepEqual(await cache.read(file, fs.statSync(file)), ["z"]);
+
+    // Large file spanning several 4 MB chunks with multi-byte characters at every boundary
+    const big = path.join(dir, "big.jsonl");
+    const lines: string[] = [];
+    for (let i = 0; i < 60_000; i++) lines.push(JSON.stringify({ v: `${i}-가나다라마바사🙂`.repeat(4) }));
+    fs.writeFileSync(big, `${lines.join("\n")}\n`);
+    const out = await cache.read(big, fs.statSync(big));
+    assert.equal(out.length, 60_000);
+    assert.equal(out[59_999], `59999-가나다라마바사🙂`.repeat(4));
+
+    const memo = new FileResultCache<number>();
+    let computes = 0;
+    const st = fs.statSync(file);
+    memo.get(file, st, () => ++computes);
+    memo.get(file, st, () => ++computes);
+    assert.equal(computes, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("STRESS 12: Update check compares semver correctly, reports newer releases, caches successes, and degrades on GitHub errors", async () => {
+  const { compareVersions, UpdateCheckService } = await import("../server/services/update-check.js");
+
+  // Ordering per semver precedence rules
+  const ordered = ["0.1.0", "0.1.1", "0.2.0-alpha", "0.2.0-alpha.1", "0.2.0-alpha.beta", "0.2.0-beta.2", "0.2.0-beta.11", "0.2.0-rc.1", "0.2.0", "1.0.0", "v1.0.1", "10.0.0"];
+  for (let i = 0; i < ordered.length - 1; i++) {
+    assert.ok(compareVersions(ordered[i], ordered[i + 1]) < 0, `${ordered[i]} < ${ordered[i + 1]}`);
+    assert.ok(compareVersions(ordered[i + 1], ordered[i]) > 0, `${ordered[i + 1]} > ${ordered[i]}`);
+  }
+  assert.equal(compareVersions("v1.2.3", "1.2.3"), 0);
+  assert.equal(compareVersions("garbage", "1.0.0"), 0);
+  fc.assert(
+    fc.property(fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), (a, b, c, d, e, f) => {
+      const x = `${a}.${b}.${c}`;
+      const y = `${d}.${e}.${f}`;
+      assert.equal(Math.sign(compareVersions(x, y)), -Math.sign(compareVersions(y, x)));
+    }),
+    { numRuns: 500 }
+  );
+
+  let calls = 0;
+  const release = (tag: string) => async () => {
+    calls++;
+    return new Response(
+      JSON.stringify({ tag_name: tag, name: `Braid ${tag}`, html_url: `https://example.test/${tag}`, published_at: "2026-12-13T00:00:00Z" }),
+      { status: 200 }
+    );
+  };
+
+  const newer = new UpdateCheckService(release("v0.2.0"), () => "0.1.1");
+  const s1 = await newer.check();
+  assert.equal(s1.updateAvailable, true);
+  assert.equal(s1.latestVersion, "0.2.0");
+  assert.equal(s1.releaseUrl, "https://example.test/v0.2.0");
+  await newer.check();
+  assert.equal(calls, 1, "a successful result is cached");
+  await newer.check(true);
+  assert.equal(calls, 2, "force bypasses the cache");
+
+  const same = new UpdateCheckService(release("v0.1.1"), () => "0.1.1");
+  assert.equal((await same.check()).updateAvailable, false);
+  const older = new UpdateCheckService(release("v0.1.0"), () => "0.1.1");
+  assert.equal((await older.check()).updateAvailable, false);
+
+  const notFound = new UpdateCheckService(async () => new Response("{}", { status: 404 }), () => "0.1.1");
+  const nf = await notFound.check();
+  assert.equal(nf.updateAvailable, false);
+  assert.match(nf.error ?? "", /No published release/);
+
+  const offline = new UpdateCheckService(async () => {
+    throw new TypeError("fetch failed");
+  }, () => "0.1.1");
+  const off = await offline.check();
+  assert.equal(off.updateAvailable, false);
+  assert.equal(off.error, "Could not reach GitHub");
+});

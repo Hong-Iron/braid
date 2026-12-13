@@ -1,18 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CollapsedTopStrip, Sidebar, type NavTab } from "./components/Sidebar";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { CollapsedTopStrip, Sidebar, isSettingsTab, type NavTab } from "./components/Sidebar";
+import { SettingsShell } from "./components/SettingsTabs";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { useUpdateCheck } from "./lib/updates";
 import { ResizeHandle, useResizableSize } from "./components/ResizeHandle";
 import { FileViewerProvider } from "./components/FileViewerModal";
-import { HomeView } from "./views/HomeView";
-import { WorkspaceView } from "./views/WorkspaceView";
-import { TasksView } from "./views/TasksView";
-import { SchedulerView } from "./views/SchedulerView";
-import { TelemetryView } from "./views/TelemetryView";
-import { RoutingView } from "./views/RoutingView";
-import { SessionsView } from "./views/SessionsView";
-import { SkillsView } from "./views/SkillsView";
-import { KnowledgeView } from "./views/KnowledgeView";
-import { ProjectsMcpView } from "./views/ProjectsMcpView";
-import { SettingsView } from "./views/SettingsView";
 import { api, useBraidStream } from "./lib/api";
 import { applyAppSettings, loadCachedSettings } from "./lib/theme";
 import { I18nProvider } from "./lib/i18n";
@@ -28,18 +20,21 @@ import type {
   TelemetryOverview,
 } from "./types";
 
-const TAB_KEYS: NavTab[] = [
-  "home",
-  "workspace",
-  "tasks",
-  "scheduler",
-  "telemetry",
-  "routing",
-  "sessions",
-  "skills",
-  "knowledge",
-  "projects",
-];
+const HomeView = lazy(() => import("./views/HomeView").then((m) => ({ default: m.HomeView })));
+const WorkspaceView = lazy(() => import("./views/WorkspaceView").then((m) => ({ default: m.WorkspaceView })));
+const TasksView = lazy(() => import("./views/TasksView").then((m) => ({ default: m.TasksView })));
+const SchedulerView = lazy(() => import("./views/SchedulerView").then((m) => ({ default: m.SchedulerView })));
+const TelemetryView = lazy(() => import("./views/TelemetryView").then((m) => ({ default: m.TelemetryView })));
+const RoutingView = lazy(() => import("./views/RoutingView").then((m) => ({ default: m.RoutingView })));
+const SessionsView = lazy(() => import("./views/SessionsView").then((m) => ({ default: m.SessionsView })));
+const SkillsView = lazy(() => import("./views/SkillsView").then((m) => ({ default: m.SkillsView })));
+const KnowledgeView = lazy(() => import("./views/KnowledgeView").then((m) => ({ default: m.KnowledgeView })));
+const ProjectsMcpView = lazy(() => import("./views/ProjectsMcpView").then((m) => ({ default: m.ProjectsMcpView })));
+const SettingsView = lazy(() => import("./views/SettingsView").then((m) => ({ default: m.SettingsView })));
+
+
+// ⌘1..⌘6, matching the sidebar order. Scheduler, Sessions, Skills and Projects live in Settings.
+const TAB_KEYS: NavTab[] = ["home", "workspace", "tasks", "telemetry", "routing", "knowledge"];
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("home");
@@ -82,6 +77,7 @@ export function App() {
   }, []);
 
   const { connected } = useBraidStream(handleWsEvent);
+  const update = useUpdateCheck(settings.checkForUpdates);
 
   const loadProjects = async () => {
     const list = await api<Project[]>("/api/projects");
@@ -200,7 +196,7 @@ export function App() {
     });
   }, []);
 
-  // Global keyboard shortcuts: Cmd/Ctrl + B (Sidebar), 1..9, 0, and Cmd/Ctrl + , (Settings)
+  // Global keyboard shortcuts: Cmd/Ctrl + B (Sidebar), 1..6, and Cmd/Ctrl + , (Settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
@@ -214,7 +210,7 @@ export function App() {
           setActiveTab("settings");
           return;
         }
-        const idx = e.key === "0" ? 9 : Number(e.key) - 1;
+        const idx = Number(e.key) - 1;
         if (idx >= 0 && idx < TAB_KEYS.length) {
           e.preventDefault();
           setActiveTab(TAB_KEYS[idx]);
@@ -277,11 +273,6 @@ export function App() {
     setActiveTab("workspace");
   };
 
-  const handleOpenProjectStudio = (projectId: string) => {
-    setSelectedProjectId(projectId);
-    setActiveTab("routing");
-  };
-
   return (
     <I18nProvider
       language={settings.language}
@@ -297,9 +288,6 @@ export function App() {
           <Sidebar
             activeTab={activeTab}
             onSelectTab={setActiveTab}
-            projects={projects}
-            selectedProjectId={selectedProject?.id ?? ""}
-            onSelectProject={setSelectedProjectId}
             harnesses={harnesses}
             wsConnected={connected}
             todaySavedUsd={todaySavedUsd}
@@ -320,13 +308,11 @@ export function App() {
       )}
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+        <UpdateBanner status={update.status} />
         {sidebarCollapsed && (
           <CollapsedTopStrip
             activeTab={activeTab}
             onSelectTab={setActiveTab}
-            projects={projects}
-            selectedProjectId={selectedProject?.id ?? ""}
-            onSelectProject={setSelectedProjectId}
             wsConnected={connected}
             todaySavedUsd={todaySavedUsd}
             quota={quota}
@@ -334,6 +320,7 @@ export function App() {
           />
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
         {activeTab === "home" && (
           <HomeView
             project={selectedProject}
@@ -369,10 +356,6 @@ export function App() {
           />
         )}
 
-        {activeTab === "scheduler" && (
-          <SchedulerView project={selectedProject} pipelines={pipelines} settings={settings} />
-        )}
-
         {activeTab === "telemetry" && <TelemetryView />}
 
         {activeTab === "routing" && (
@@ -386,16 +369,6 @@ export function App() {
           />
         )}
 
-        {activeTab === "sessions" && <SessionsView onOpenThread={handleOpenThread} />}
-
-        {activeTab === "skills" && (
-          <SkillsView
-            project={selectedProject}
-            skills={sharedSkills}
-            onReloadSkills={() => loadProjectConfig(selectedProject?.id)}
-          />
-        )}
-
         {activeTab === "knowledge" && (
           <KnowledgeView
             project={selectedProject}
@@ -405,26 +378,38 @@ export function App() {
           />
         )}
 
-        {activeTab === "projects" && (
-          <ProjectsMcpView
-            projects={projects}
-            selectedProjectId={selectedProject?.id ?? ""}
-            onSelectProject={setSelectedProjectId}
-            onReloadProjects={loadProjects}
-            onOpenProjectStudio={handleOpenProjectStudio}
-          />
+        {isSettingsTab(activeTab) && (
+          <SettingsShell active={activeTab} onSelect={setActiveTab}>
+            {activeTab === "settings" && (
+              <SettingsView
+                settings={settings}
+                dbPath={dbPath}
+                harnesses={harnesses}
+                onRefreshHarnesses={() => loadHealth(true)}
+                onUpdate={handleUpdateSettings}
+                onReset={handleResetSettings}
+                updateStatus={update.status}
+                checkingUpdate={update.checking}
+                onCheckUpdate={update.checkNow}
+              />
+            )}
+            {activeTab === "scheduler" && (
+              <SchedulerView project={selectedProject} pipelines={pipelines} settings={settings} />
+            )}
+            {activeTab === "sessions" && <SessionsView onOpenThread={handleOpenThread} />}
+            {activeTab === "skills" && (
+              <SkillsView
+                project={selectedProject}
+                skills={sharedSkills}
+                onReloadSkills={() => loadProjectConfig(selectedProject?.id)}
+              />
+            )}
+            {activeTab === "projects" && (
+              <ProjectsMcpView projects={projects} onReloadProjects={loadProjects} />
+            )}
+          </SettingsShell>
         )}
-
-        {activeTab === "settings" && (
-          <SettingsView
-            settings={settings}
-            dbPath={dbPath}
-            harnesses={harnesses}
-            onRefreshHarnesses={() => loadHealth(true)}
-            onUpdate={handleUpdateSettings}
-            onReset={handleResetSettings}
-          />
-        )}
+        </Suspense>
         </div>
         </main>
         </div>

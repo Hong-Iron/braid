@@ -432,6 +432,8 @@ export interface AppSettings {
   defaultRenewalMinutes: number;
   defaultActiveStart: string;
   defaultActiveEnd: string;
+  /** Ask GitHub for a newer Braid release and show a notice when one exists. */
+  checkForUpdates: boolean;
 }
 
 export interface QuotaWindowState {

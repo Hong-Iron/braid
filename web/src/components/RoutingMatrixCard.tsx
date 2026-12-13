@@ -226,6 +226,7 @@ export function RoutingMatrixCard({
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-3">
                       <select
+                        aria-label={`${label}: ${tr("Primary harness", "기본 하네스")}`}
                         value={r.primaryHarness}
                         onChange={(e) => {
                           const nextHarness = e.target.value as HarnessId;
@@ -252,12 +253,14 @@ export function RoutingMatrixCard({
                         harness={r.primaryHarness}
                         harnesses={harnesses}
                         value={r.primaryModel}
+                        aria-label={`${label}: ${tr("Primary model", "기본 모델")}`}
                         onChange={(m) => updateLocalRule(r.purpose, { primaryModel: m })}
                         className="h-8 w-[168px]"
                       />
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-3">
                       <select
+                        aria-label={`${label}: ${tr("Effort", "추론 강도")}`}
                         value={r.effort}
                         onChange={(e) =>
                           updateLocalRule(r.purpose, { effort: e.target.value as EffortLevel })
@@ -273,6 +276,7 @@ export function RoutingMatrixCard({
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-3">
                       <select
+                        aria-label={`${label}: ${tr("Fallback harness", "폴백 하네스")}`}
                         value={r.fallbackHarness}
                         onChange={(e) => {
                           const nextHarness = e.target.value as HarnessId;
@@ -299,6 +303,7 @@ export function RoutingMatrixCard({
                         harness={r.fallbackHarness}
                         harnesses={harnesses}
                         value={r.fallbackModel}
+                        aria-label={`${label}: ${tr("Fallback model", "폴백 모델")}`}
                         onChange={(m) => updateLocalRule(r.purpose, { fallbackModel: m })}
                         className="h-8 w-[168px]"
                       />
@@ -308,6 +313,7 @@ export function RoutingMatrixCard({
                         type="number"
                         step="0.1"
                         min="0"
+                        aria-label={`${label}: ${tr("Max USD per run", "1회 한도(USD)")}`}
                         value={r.maxBudgetUsd}
                         onChange={(e) =>
                           updateLocalRule(r.purpose, {

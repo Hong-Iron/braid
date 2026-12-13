@@ -35,10 +35,8 @@ import type {
   TodoPriority,
   UnifiedThread,
 } from "./types.js";
+import { getBridgeLaunch, getDataDir } from "./runtime.js";
 
-const DEFAULT_DATA_DIR =
-  process.env.BRAID_DATA_DIR ||
-  path.resolve(process.cwd(), ".data");
 
 export function newId(prefix = ""): string {
   const raw = crypto.randomBytes(8).toString("hex");
@@ -68,7 +66,7 @@ export class OrchestratorDB {
   public readonly db: DatabaseSync;
   public readonly dbPath: string;
 
-  constructor(dataDir = DEFAULT_DATA_DIR) {
+  constructor(dataDir = getDataDir()) {
     fs.mkdirSync(dataDir, { recursive: true });
     this.dbPath = path.join(dataDir, "braid.db");
     this.db = new DatabaseSync(this.dbPath);
@@ -834,7 +832,7 @@ export class OrchestratorDB {
       this.db.prepare("SELECT COUNT(*) as c FROM mcp_servers").get() as { c: number }
     ).c;
     if (mcpCount === 0) {
-      const bridgeScript = path.resolve(process.cwd(), "server/mcp-bridge.ts");
+      const bridge = getBridgeLaunch();
       this.db
         .prepare(
           `INSERT INTO mcp_servers
@@ -844,8 +842,8 @@ export class OrchestratorDB {
         .run(
           "mcp_braid_bridge",
           "braid-bridge",
-          "npx",
-          JSON.stringify(["tsx", bridgeScript]),
+          bridge.command,
+          JSON.stringify(bridge.args),
           "에이전트 간 직접 위임, 공유 컨텍스트, 토큰 예산 조회를 제공하는 Braid 내장 MCP 브리지",
           now
         );
@@ -2473,6 +2471,8 @@ export class OrchestratorDB {
           ? (raw.fontScale as AppSettings["fontScale"])
           : base.fontScale,
       useCommas: typeof raw.useCommas === "boolean" ? raw.useCommas : base.useCommas,
+      checkForUpdates:
+        typeof raw.checkForUpdates === "boolean" ? raw.checkForUpdates : base.checkForUpdates,
       compactTokens:
         typeof raw.compactTokens === "boolean" ? raw.compactTokens : base.compactTokens,
       defaultHarness:
@@ -2520,6 +2520,7 @@ export class OrchestratorDB {
       defaultRenewalMinutes: 302,
       defaultActiveStart: "07:00",
       defaultActiveEnd: "23:00",
+      checkForUpdates: true,
     };
     const row = this.db
       .prepare("SELECT value_json FROM app_settings WHERE key = 'ui_settings'")

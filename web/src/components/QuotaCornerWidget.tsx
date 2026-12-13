@@ -543,6 +543,7 @@ export function QuotaCornerWidget({
                           {tr("5h Token Cap", "5시간 토큰 한도")}
                         </label>
                         <input
+                          aria-label={tr("5h Token Cap", "5시간 토큰 한도")}
                           type="number"
                           step="1000000"
                           min="100000"
@@ -562,6 +563,7 @@ export function QuotaCornerWidget({
                           {tr("Weekly Token Cap", "주간 토큰 한도")}
                         </label>
                         <input
+                          aria-label={tr("Weekly Token Cap", "주간 토큰 한도")}
                           type="number"
                           step="5000000"
                           min="500000"
@@ -615,6 +617,7 @@ export function QuotaCornerWidget({
                           {tr("5h Token Cap", "5시간 토큰 한도")}
                         </label>
                         <input
+                          aria-label={tr("5h Token Cap", "5시간 토큰 한도")}
                           type="number"
                           step="1000000"
                           min="100000"
@@ -634,6 +637,7 @@ export function QuotaCornerWidget({
                           {tr("Weekly Token Cap", "주간 토큰 한도")}
                         </label>
                         <input
+                          aria-label={tr("Weekly Token Cap", "주간 토큰 한도")}
                           type="number"
                           step="5000000"
                           min="500000"

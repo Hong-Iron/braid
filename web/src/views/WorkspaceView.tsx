@@ -1369,6 +1369,7 @@ export function WorkspaceView({
                   <button
                     key={h}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
                       setPipelineId("");
                       setHarnessChoice(h);
@@ -1403,6 +1404,7 @@ export function WorkspaceView({
             )}
 
             <select
+              aria-label={tr("Effort", "추론 강도")}
               value={effort}
               onChange={(e) => setEffort(e.target.value as EffortLevel)}
               className="surface-input h-8 px-2.5 text-[12px]"
@@ -1415,6 +1417,7 @@ export function WorkspaceView({
             </select>
 
             <select
+              aria-label={tr("Permission mode", "권한 모드")}
               value={permissionMode}
               onChange={(e) => setPermissionMode(e.target.value as PermissionMode)}
               className="surface-input h-8 px-2.5 text-[12px]"
@@ -1426,6 +1429,7 @@ export function WorkspaceView({
             </select>
 
             <select
+              aria-label={tr("Pipeline", "파이프라인")}
               value={pipelineId}
               onChange={(e) => setPipelineId(e.target.value)}
               className="surface-input h-8 max-w-[210px] px-2.5 text-[12px]"
@@ -1482,6 +1486,7 @@ export function WorkspaceView({
 
           <div className="flex items-end gap-2">
             <textarea
+              aria-label={tr("Message", "메시지")}
               style={{ height: `${composerHeight}px` }}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}

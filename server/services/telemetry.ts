@@ -10,6 +10,7 @@ import type {
   NativeSessionSummary,
 } from "../types.js";
 import { CLAUDE_SONNET_BASELINE, estimateCostUsd } from "./router.js";
+import { FileResultCache } from "./file-scan-cache.js";
 
 export interface DailySeriesPoint {
   date: string; // YYYY-MM-DD
@@ -105,6 +106,9 @@ function dayKey(tsMs: number): string {
 }
 
 export class TelemetryService {
+  // Per-file parse results, so unchanged session logs are never re-read.
+  private readonly claudeFileCache = new FileResultCache<RawUsageSample>();
+
   private cache: {
     expiresAt: number;
     windowDays: number;
@@ -346,105 +350,109 @@ export class TelemetryService {
 
       for (const item of [...mainCandidates, ...subCandidates]) {
         try {
-          const content = fs.readFileSync(item.fullPath, "utf8");
-          const lines = content.split("\n");
-          const usageByMsgId = new Map<
-            string,
-            { inp: number; cr: number; cw: number; out: number }
-          >();
-          let model = "claude-sonnet";
-          let title = "";
-          let preview = "";
-          let cwd: string | null = null;
-          let msgCount = 0;
-          let agentId: string | null = null;
+          const st = fs.statSync(item.fullPath);
+          const sample = this.claudeFileCache.get(item.fullPath, st, (): RawUsageSample => {
+            const content = fs.readFileSync(item.fullPath, "utf8");
+            const lines = content.split("\n");
+            const usageByMsgId = new Map<
+              string,
+              { inp: number; cr: number; cw: number; out: number }
+            >();
+            let model = "claude-sonnet";
+            let title = "";
+            let preview = "";
+            let cwd: string | null = null;
+            let msgCount = 0;
+            let agentId: string | null = null;
 
-          for (const line of lines) {
-            if (!line.trim()) continue;
-            let obj: Record<string, unknown>;
-            try {
-              obj = JSON.parse(line) as Record<string, unknown>;
-            } catch {
-              continue;
-            }
-            if (!cwd && typeof obj.cwd === "string") cwd = obj.cwd;
-            if (!agentId && typeof obj.agentId === "string") agentId = obj.agentId;
-            if (obj.type === "custom-title" && typeof obj.customTitle === "string") {
-              title = obj.customTitle;
-            }
-            if (obj.type === "user" || obj.type === "assistant") {
-              msgCount++;
-              const msg = obj.message as Record<string, unknown> | undefined;
-              if (msg) {
-                if (typeof msg.model === "string" && !msg.model.startsWith("<")) {
-                  model = msg.model;
-                }
-                if (obj.type === "user" && !preview) {
-                  if (typeof msg.content === "string") {
-                    preview = msg.content.slice(0, 160);
-                  } else if (Array.isArray(msg.content)) {
-                    const txt = msg.content.find(
-                      (c) => typeof c === "object" && c && (c as { type?: string }).type === "text"
-                    ) as { text?: string } | undefined;
-                    if (txt?.text) preview = txt.text.slice(0, 160);
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              let obj: Record<string, unknown>;
+              try {
+                obj = JSON.parse(line) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+              if (!cwd && typeof obj.cwd === "string") cwd = obj.cwd;
+              if (!agentId && typeof obj.agentId === "string") agentId = obj.agentId;
+              if (obj.type === "custom-title" && typeof obj.customTitle === "string") {
+                title = obj.customTitle;
+              }
+              if (obj.type === "user" || obj.type === "assistant") {
+                msgCount++;
+                const msg = obj.message as Record<string, unknown> | undefined;
+                if (msg) {
+                  if (typeof msg.model === "string" && !msg.model.startsWith("<")) {
+                    model = msg.model;
                   }
-                }
-                const u = msg.usage as Record<string, unknown> | undefined;
-                if (u && obj.type === "assistant") {
-                  const mid = String(msg.id || obj.requestId || `line_${msgCount}`);
-                  const inp = Number(u.input_tokens ?? 0);
-                  const cr = Number(u.cache_read_input_tokens ?? 0);
-                  const cw = Number(u.cache_creation_input_tokens ?? 0);
-                  const out = Number(u.output_tokens ?? 0);
-                  const prev = usageByMsgId.get(mid);
-                  if (!prev || out >= prev.out) {
-                    usageByMsgId.set(mid, { inp, cr, cw, out });
+                  if (obj.type === "user" && !preview) {
+                    if (typeof msg.content === "string") {
+                      preview = msg.content.slice(0, 160);
+                    } else if (Array.isArray(msg.content)) {
+                      const txt = msg.content.find(
+                        (c) => typeof c === "object" && c && (c as { type?: string }).type === "text"
+                      ) as { text?: string } | undefined;
+                      if (txt?.text) preview = txt.text.slice(0, 160);
+                    }
+                  }
+                  const u = msg.usage as Record<string, unknown> | undefined;
+                  if (u && obj.type === "assistant") {
+                    const mid = String(msg.id || obj.requestId || `line_${msgCount}`);
+                    const inp = Number(u.input_tokens ?? 0);
+                    const cr = Number(u.cache_read_input_tokens ?? 0);
+                    const cw = Number(u.cache_creation_input_tokens ?? 0);
+                    const out = Number(u.output_tokens ?? 0);
+                    const prev = usageByMsgId.get(mid);
+                    if (!prev || out >= prev.out) {
+                      usageByMsgId.set(mid, { inp, cr, cw, out });
+                    }
                   }
                 }
               }
             }
-          }
 
-          let inputTokens = 0;
-          let outputTokens = 0;
-          let cacheReadTokens = 0;
-          for (const v of usageByMsgId.values()) {
-            inputTokens += v.inp + v.cr + v.cw;
-            cacheReadTokens += v.cr;
-            outputTokens += v.out;
-          }
+            let inputTokens = 0;
+            let outputTokens = 0;
+            let cacheReadTokens = 0;
+            for (const v of usageByMsgId.values()) {
+              inputTokens += v.inp + v.cr + v.cw;
+              cacheReadTokens += v.cr;
+              outputTokens += v.out;
+            }
 
-          const cost = estimateCostUsd("claude", model, {
-            inputTokens,
-            outputTokens,
-            cacheReadTokens,
+            const cost = estimateCostUsd("claude", model, {
+              inputTokens,
+              outputTokens,
+              cacheReadTokens,
+            });
+            const sessionId = path.basename(item.fullPath, ".jsonl");
+            return {
+              id: item.isSub ? `${item.parentSessionId}::${sessionId}` : sessionId,
+              harness: "claude",
+              source: "claude-jsonl",
+              title:
+                title ||
+                preview.slice(0, 60) ||
+                (item.isSub
+                  ? `Subagent ${sessionId.replace(/^agent-/, "").slice(0, 10)}`
+                  : `Claude Session ${sessionId.slice(0, 8)}`),
+              cwd,
+              model,
+              messageCount: msgCount,
+              inputTokens,
+              outputTokens,
+              cacheReadTokens,
+              actualUsd: cost.actualUsd,
+              baselineUsd: cost.actualUsd + cost.savedUsd,
+              savedUsd: cost.savedUsd,
+              timestampMs: item.mtimeMs,
+              preview,
+              isSubSession: item.isSub,
+              parentId: item.parentSessionId,
+              agentRole: item.isSub ? agentId || "subagent" : null,
+            };
           });
-          const sessionId = path.basename(item.fullPath, ".jsonl");
-          samples.push({
-            id: item.isSub ? `${item.parentSessionId}::${sessionId}` : sessionId,
-            harness: "claude",
-            source: "claude-jsonl",
-            title:
-              title ||
-              preview.slice(0, 60) ||
-              (item.isSub
-                ? `Subagent ${sessionId.replace(/^agent-/, "").slice(0, 10)}`
-                : `Claude Session ${sessionId.slice(0, 8)}`),
-            cwd,
-            model,
-            messageCount: msgCount,
-            inputTokens,
-            outputTokens,
-            cacheReadTokens,
-            actualUsd: cost.actualUsd,
-            baselineUsd: cost.actualUsd + cost.savedUsd,
-            savedUsd: cost.savedUsd,
-            timestampMs: item.mtimeMs,
-            preview,
-            isSubSession: item.isSub,
-            parentId: item.parentSessionId,
-            agentRole: item.isSub ? agentId || "subagent" : null,
-          });
+          samples.push(sample);
         } catch {
           // ignore unreadable jsonl
         }

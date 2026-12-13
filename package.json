@@ -1,6 +1,6 @@
 {
   "name": "braid",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -8,6 +8,9 @@
   },
   "description": "Token-saving 4-engine multi-agent orchestration cockpit weaving agy (Antigravity), claude (Claude Code), codex (OpenAI Codex), and hermes (Hermes Agent)",
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev:server\" \"npm run dev:web\"",
     "dev:server": "tsx watch server/index.ts",
@@ -15,10 +18,12 @@
     "build": "npm run build:web && npm run build:server",
     "build:web": "vite build --config web/vite.config.ts",
     "build:server": "tsc -p tsconfig.server.json",
+    "build:exe": "npm run build:web && tsx scripts/build-exe.ts",
     "start": "node dist/server/index.js",
     "mcp-bridge": "tsx server/mcp-bridge.ts",
     "test": "tsx --test tests/core.test.ts",
-    "verify": "tsx scripts/braid-cli.ts verify",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "verify": "npm run typecheck && tsx scripts/braid-cli.ts verify",
     "verify:arch": "tsx scripts/braid-cli.ts verify:arch",
     "verify:feature-map": "tsx scripts/braid-cli.ts verify:feature-map",
     "verify:pbt": "tsx --test tests/pbt.test.ts",
@@ -45,6 +50,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.5.2",
     "concurrently": "^9.1.2",
+    "esbuild": "^0.28.2",
     "fast-check": "^4.11.0",
     "tailwindcss": "^4.1.8",
     "tsx": "^4.19.4",

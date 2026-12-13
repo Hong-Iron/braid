@@ -266,6 +266,7 @@ export function TasksView({ project, pipelines, onOpenThread }: TasksViewProps) 
                   {tr("Task Title", "작업 제목")}
                 </label>
                 <input
+                  aria-label={tr("Task Title", "작업 제목")}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder={tr("Add auth middleware tests", "인증 미들웨어 테스트 보강")}
@@ -278,6 +279,7 @@ export function TasksView({ project, pipelines, onOpenThread }: TasksViewProps) 
                   {tr("Instructions & Acceptance Criteria", "상세 지시 및 완료 기준")}
                 </label>
                 <textarea
+                  aria-label={tr("Instructions & Acceptance Criteria", "상세 지시 및 완료 기준")}
                   rows={3}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -292,6 +294,7 @@ export function TasksView({ project, pipelines, onOpenThread }: TasksViewProps) 
                     {tr("Execution Mode", "실행 방식")}
                   </label>
                   <select
+                    aria-label={tr("Execution Mode", "실행 방식")}
                     value={mode}
                     onChange={(e) => setMode(e.target.value as "single" | "pipeline")}
                     className="surface-input h-9 w-full px-2.5"
@@ -306,6 +309,7 @@ export function TasksView({ project, pipelines, onOpenThread }: TasksViewProps) 
                     {tr("Priority", "우선순위")}
                   </label>
                   <select
+                    aria-label={tr("Priority", "우선순위")}
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as TaskItem["priority"])}
                     className="surface-input h-9 w-full px-2.5"
@@ -324,6 +328,7 @@ export function TasksView({ project, pipelines, onOpenThread }: TasksViewProps) 
                     {tr("Relay Pipeline", "릴레이 파이프라인")}
                   </label>
                   <select
+                    aria-label={tr("Relay Pipeline", "릴레이 파이프라인")}
                     value={pipelineId}
                     onChange={(e) => setPipelineId(e.target.value)}
                     className="surface-input h-9 w-full px-2.5"
@@ -342,6 +347,7 @@ export function TasksView({ project, pipelines, onOpenThread }: TasksViewProps) 
                       {tr("Harness", "담당 하네스")}
                     </label>
                     <select
+                      aria-label={tr("Harness", "담당 하네스")}
                       value={harness}
                       onChange={(e) => setHarness(e.target.value as HarnessId)}
                       className="surface-input h-9 w-full px-2.5"
@@ -358,6 +364,7 @@ export function TasksView({ project, pipelines, onOpenThread }: TasksViewProps) 
                       {tr("Purpose", "목적")}
                     </label>
                     <select
+                      aria-label={tr("Purpose", "목적")}
                       value={purpose}
                       onChange={(e) => setPurpose(e.target.value as TaskPurpose)}
                       className="surface-input h-9 w-full px-2.5"

@@ -50,14 +50,16 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
   - Design custom roles and multi-harness relay pipelines (`Scout $0 -> Plan -> Code -> Verify`) per project, switch projects directly inside the workspace, spawn child sub-sessions with inherited context, inspect deliverables/commands/diffs visually, merge child results back into parent threads (with TLA+ concurrency guards), and delete sessions cleanly with recursive cascade.
 - **Built-in Shared Skills Hub & Graphify Knowledge Graph**
   - Ships 8 shared cross-harness skills (`graphify`, `ponytail`, `caveman`, `superpowers`, `planning-with-files`, `unslop`, `security-review`, `knowledge-journal`) injected at runtime AND syncable as standard `SKILL.md` files across all 4 CLIs.
-- **Compounding 4-Step Project Knowledge Journal (`⌘8`)**
+- **Compounding 4-Step Project Knowledge Journal (`⌘6`)**
   - Automatically captures **(1) What was attempted, (2) What the problem was, (3) How it was resolved, (4) Why it worked & transferability** with full provenance (harness, model, role, timestamp) into SQLite + `.braid/KNOWLEDGE_BASE.md` + MCP tools (`braid_record_knowledge`, `braid_search_knowledge`).
 - **Safe Local File Viewer**
   - Click any file path in chat, tool outputs, deliverables, or git changes to preview with line numbers and reveal in Finder — guarded by `fs.realpathSync` boundary containment and strict secret blocking (`.env`, `.pem`, `.key`, `.git/config`).
+- **Local-Only API Guard**
+  - The server binds to `127.0.0.1` and additionally rejects non-loopback `Host` headers (DNS rebinding), foreign `Origin` headers on HTTP and WebSocket (cross-site requests from any open web page), and `Sec-Fetch-Site: cross-site` API calls (`server/services/local-guard.ts`). Local CLIs, the MCP bridge, and the Vite dev server keep working.
 - **4-Stage Trust Pyramid & Harness Verification (`npm run verify`)**
-  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 64 files with agent-remediation error messages (`0` violations).
-  2. **Feature Map & Standard CLI**: [docs/feature-map.yaml](docs/feature-map.yaml) + [FEATURE_MAP.md](FEATURE_MAP.md) (`66/66` verified paths) + `scripts/braid-cli.ts`.
-  3. **Runtime Evidence, PBT & Adversarial Stress**: 19 core integration tests + 5 `fast-check` PBT suites + 8 adversarial fuzz/security/concurrency suites (7,500+ randomized inputs + 300-step API state-machine fuzz, `0` HTTP 500s).
+  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 76 files with agent-remediation error messages (`0` violations).
+  2. **Feature Map & Standard CLI**: [docs/feature-map.yaml](docs/feature-map.yaml) + [FEATURE_MAP.md](FEATURE_MAP.md) (`73/73` verified paths) + `scripts/braid-cli.ts`.
+  3. **Runtime Evidence, PBT & Adversarial Stress**: 19 core integration tests + 5 `fast-check` PBT suites + 12 adversarial fuzz/security/concurrency suites (7,500+ randomized inputs + 300-step API state-machine fuzz, `0` HTTP 500s).
   4. **Formal Verification**: TLA+ spec ([docs/formal/BraidConcurrency.tla](docs/formal/BraidConcurrency.tla)) verified via bounded state-space model checker (`28` states, `48` transitions, `0` deadlocks) + mathematical invariant proofs.
 - **Calm Restraint-First UI & Bilingual Localization**
   - Built following [heydamir/unslop](https://github.com/heydamir/unslop) (CC BY 4.0) design principles: 6 neutral surface themes (`Dark`/`Light` × `Graphite`/`Warm`/`Ink`), tabular 3-digit comma numerals, and full English (`en`, default) & Korean (`ko`) switching.
@@ -67,7 +69,7 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
 ## Quick Start
 
 ### Prerequisites
-- **Node.js 22+** (uses built-in `node:sqlite`)
+- **Node.js 22.13+** (uses the built-in `node:sqlite` module without flags)
 - One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid automatically detects installed harnesses and falls back gracefully).
 
 ### Install & Run
@@ -82,6 +84,22 @@ npm start
 
 Open **http://127.0.0.1:4310** in your browser.
 
+### Standalone Executable
+
+Build a single `braid` executable (server + web UI, no `npm install` needed to run it):
+
+```bash
+npm run build:exe
+./release/braid-<version>-<platform>-<arch>          # opens http://127.0.0.1:4310
+./release/braid-<version>-<platform>-<arch> --help   # --port, --no-open, mcp-bridge
+```
+
+The executable keeps its data in `~/.braid/data` (override with `BRAID_DATA_DIR`). It needs a Node 25.5+ binary built with single-executable support; Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case.
+
+### Update Notifications
+
+Braid checks the latest GitHub release on launch and every 6 hours, and shows a notice when a newer version exists. Only the public release endpoint is called. Turn it off, or check manually, under **Settings › General › Updates**.
+
 For hot-reload development:
 
 ```bash
@@ -93,7 +111,8 @@ npm run dev
 ## Verification & Benchmarks
 
 ```bash
-npm run verify              # Full 4-stage Trust Pyramid (Arch Lint + Feature Map + Core + PBT + Stress + TLA+)
+npm run typecheck           # Strict TypeScript check across server, web, and tests
+npm run verify              # Typecheck + full 4-stage Trust Pyramid (Arch Lint + Feature Map + Core + PBT + Stress + TLA+)
 npm run verify:arch         # Stage 1: Deterministic architecture & safety linter
 npm run verify:feature-map  # Stage 2: Feature Map path-drift check
 npm run verify:pbt          # Stage 3a: fast-check property-based tests
@@ -113,7 +132,7 @@ Braid exposes a shared Stdio MCP server (`server/mcp-bridge.ts`) so `claude`, `a
 npm run mcp-bridge
 ```
 
-Or sync it to all installed CLIs in one click inside **Projects & MCP (`⌘9`)**.
+Or sync it to all installed CLIs in one click inside **Settings › Projects & MCP (`⌘,`)**.
 
 ---
 

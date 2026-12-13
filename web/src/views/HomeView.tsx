@@ -36,6 +36,7 @@ import type {
 } from "../types";
 import type { NavTab } from "../components/Sidebar";
 import { ResizeHandle, useResizableSize } from "../components/ResizeHandle";
+import { ContributionHeatmap } from "../components/ContributionHeatmap";
 
 interface HomeViewProps {
   project?: Project;
@@ -173,18 +174,20 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
     return map;
   }, [projects]);
 
+  // Only depend on the project when the view is scoped to it; otherwise the initial
+  // project load would trigger a second, identical fetch of the whole dashboard.
+  const scopedProjectId = scope === "project" ? project?.id : undefined;
   const loadData = useCallback(
     async (forceRefresh = false) => {
       if (forceRefresh) setRefreshing(true);
       try {
-        const projQuery =
-          scope === "project" && project?.id ? `&projectId=${encodeURIComponent(project.id)}` : "";
+        const projQuery = scopedProjectId ? `&projectId=${encodeURIComponent(scopedProjectId)}` : "";
         const [actRes, todoRes, schedRes] = await Promise.all([
           api<ActivityHeatmapResponse>(
             `/api/home/activity?days=${rangeDays}${projQuery}${forceRefresh ? "&refresh=1" : ""}`
           ),
           api<TodoItem[]>(
-            `/api/todos?scope=${scope}${scope === "project" && project?.id ? `&projectId=${encodeURIComponent(project.id)}` : ""}`
+            `/api/todos?scope=${scope}${projQuery}`
           ),
           api<{ schedules: ScheduleItem[] }>("/api/schedules").catch(() => ({ schedules: [] })),
         ]);
@@ -198,7 +201,7 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
         setRefreshing(false);
       }
     },
-    [scope, project?.id, rangeDays]
+    [scope, scopedProjectId, rangeDays]
   );
 
   useEffect(() => {
@@ -325,6 +328,10 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
     () => schedules.filter((s) => scheduleRunsOnDate(s, selectedDate)),
     [schedules, selectedDate]
   );
+
+  // Until the first load finishes, show a dash instead of misleading zeros.
+  const statsPending = loading && !activity;
+  const statValue = (formatted: string) => (statsPending ? "—" : formatted);
 
   // TODO summary stats
   const openTodoCount = useMemo(() => todos.filter((t) => !t.completed).length, [todos]);
@@ -573,10 +580,10 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-ink">
-                  {formatNumber(activity?.totalContributions ?? 0)}
+                  {statValue(formatNumber(activity?.totalContributions ?? 0))}
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-3">
-                  {formatNumber(activity?.activeDays ?? 0)} {tr("active days", "활동일")}
+                  {statValue(formatNumber(activity?.activeDays ?? 0))} {tr("active days", "활동일")}
                 </span>
               </div>
             </div>
@@ -588,13 +595,13 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-ink">
-                  {formatNumber(activity?.currentStreak ?? 0)}
+                  {statValue(formatNumber(activity?.currentStreak ?? 0))}
                   <span className="ml-1 text-[12.5px] font-normal text-ink-3">
                     {tr("days", "일")}
                   </span>
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-3">
-                  {tr("Best", "최장")} {formatNumber(activity?.longestStreak ?? 0)}
+                  {tr("Best", "최장")} {statValue(formatNumber(activity?.longestStreak ?? 0))}
                   {tr("d", "일")}
                 </span>
               </div>
@@ -607,13 +614,13 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-ink">
-                  {formatNumber(openTodoCount)}
+                  {statValue(formatNumber(openTodoCount))}
                   <span className="ml-1 text-[12px] font-normal text-ink-3">
                     {tr("open", "남음")}
                   </span>
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-accent">
-                  {formatNumber(completedTodoCount)} {tr("done", "완료")} ({completionPct}%)
+                  {statValue(formatNumber(completedTodoCount))} {tr("done", "완료")} ({statValue(String(completionPct))}%)
                 </span>
               </div>
             </div>
@@ -624,10 +631,10 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                 <span className="shrink-0 whitespace-nowrap font-mono text-[21px] font-semibold tabular-nums text-accent">
-                  {formatUsdFixed(activity?.totalSavedUsd ?? 0)}
+                  {statValue(formatUsdFixed(activity?.totalSavedUsd ?? 0))}
                 </span>
                 <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-ink-3">
-                  {formatTokens(activity?.totalTokens ?? 0)} tok
+                  {statValue(formatTokens(activity?.totalTokens ?? 0))} tok
                 </span>
               </div>
             </div>
@@ -695,85 +702,16 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
                 {tr("Loading contribution history…", "활동 잔디 데이터를 집계 중입니다…")}
               </div>
             ) : (
-              <div className="overflow-x-auto pb-1">
-                <div className="flex w-full min-w-[580px] flex-col gap-1.5 px-0.5 py-0.5">
-                  {/* Month Labels aligned to exact CSS grid week columns */}
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 shrink-0" />
-                    <div
-                      className="grid flex-1 gap-[2.5px]"
-                      style={{
-                        gridTemplateColumns: `repeat(${Math.max(1, heatmapWeeks.length)}, minmax(0, 1fr))`,
-                      }}
-                    >
-                      {monthLabels.map((m) => (
-                        <span
-                          key={`${m.weekIdx}-${m.label}`}
-                          style={{ gridColumnStart: m.weekIdx + 1, gridRowStart: 1 }}
-                          className="overflow-visible whitespace-nowrap font-mono text-[10.5px] text-ink-3"
-                        >
-                          {m.label}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Weekday Axis + Responsive 7-Row x N-Week Grid */}
-                  <div className="flex items-stretch gap-2">
-                    <div className="grid w-6 shrink-0 grid-rows-7 gap-[2.5px] font-mono text-[10px] text-ink-3">
-                      <span className="flex items-center" />
-                      <span className="flex items-center">{isEn ? "Mon" : "월"}</span>
-                      <span className="flex items-center" />
-                      <span className="flex items-center">{isEn ? "Wed" : "수"}</span>
-                      <span className="flex items-center" />
-                      <span className="flex items-center">{isEn ? "Fri" : "금"}</span>
-                      <span className="flex items-center" />
-                    </div>
-
-                    <div
-                      className="grid flex-1 gap-[2.5px]"
-                      style={{
-                        gridTemplateColumns: `repeat(${Math.max(1, heatmapWeeks.length)}, minmax(0, 1fr))`,
-                      }}
-                      onMouseLeave={() => setHoveredDay(null)}
-                      role="grid"
-                      aria-label={tr("GitHub-style contribution heatmap", "깃허브식 활동 잔디 그래프")}
-                    >
-                      {heatmapWeeks.map((week, wIdx) => (
-                        <div key={wIdx} className="grid grid-rows-7 gap-[2.5px]">
-                          {week.map((day, dIdx) => {
-                            if (!day) {
-                              return <div key={dIdx} className="aspect-square w-full max-w-[14px]" />;
-                            }
-                            const isSelected = day.date === selectedDate;
-                            const isToday = day.date === todayIso;
-                            return (
-                              <button
-                                key={day.date}
-                                type="button"
-                                onMouseEnter={() => setHoveredDay(day)}
-                                onFocus={() => setHoveredDay(day)}
-                                onClick={() => handleSelectDate(day.date, false)}
-                                aria-label={`${day.date}: ${day.count}`}
-                                title={`${day.date} · ${formatNumber(day.count)} ${tr("contributions", "활동")}`}
-                                className={`aspect-square w-full max-w-[14px] rounded-[2.5px] transition-transform duration-100 hover:scale-125 ${heatClass(
-                                  day.level
-                                )} ${
-                                  isSelected
-                                    ? "ring-1.5 ring-ink ring-offset-1 ring-offset-card"
-                                    : isToday
-                                      ? "ring-1 ring-ink-2"
-                                      : ""
-                                }`}
-                              />
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <ContributionHeatmap
+                weeks={heatmapWeeks}
+                monthLabels={monthLabels}
+                selectedDate={selectedDate}
+                todayIso={todayIso}
+                weekdayLabels={isEn ? ["Mon", "Wed", "Fri"] : ["월", "수", "금"]}
+                ariaLabel={tr("Contribution heatmap", "활동 잔디 그래프")}
+                onHover={setHoveredDay}
+                onSelect={(date) => handleSelectDate(date, false)}
+              />
             )}
 
             {/* Legend & Harness Breakdown */}
@@ -783,7 +721,7 @@ export function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewP
                   <span key={h} className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                     <span
                       className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: HARNESS_META[h].dot }}
+                      style={{ backgroundColor: HARNESS_META[h].dotColor }}
                     />
                     <span className="text-ink-2">{HARNESS_META[h].label}</span>
                     <span>{formatNumber(harnessTotals[h])}</span>

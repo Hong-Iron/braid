@@ -380,6 +380,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
             <Clock className="h-4 w-4 text-ink-3" strokeWidth={1.5} />
             <span className="text-ink-2">{tr("Interval", "주기")}</span>
             <select
+              aria-label={tr("Interval", "주기")}
               value={quickInterval}
               onChange={(e) => setQuickInterval(Number(e.target.value))}
               className="surface-input h-8 px-2 font-mono text-[12px]"
@@ -403,6 +404,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
             <div className="flex items-center gap-1.5 font-mono text-[12px]">
               <input
                 type="time"
+                aria-label={tr("Active hours start", "활동 시작 시각")}
                 value={quickStart}
                 onChange={(e) => setQuickStart(e.target.value)}
                 className="surface-input h-8 px-2 text-[12px]"
@@ -410,6 +412,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
               <span className="text-ink-3">~</span>
               <input
                 type="time"
+                aria-label={tr("Active hours end", "활동 종료 시각")}
                 value={quickEnd}
                 onChange={(e) => setQuickEnd(e.target.value)}
                 className="surface-input h-8 px-2 text-[12px]"
@@ -728,6 +731,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                   {tr("Schedule Name", "예약 이름")}
                 </label>
                 <input
+                  aria-label={tr("Schedule Name", "예약 이름")}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={tr(
@@ -777,6 +781,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Harness", "하네스")}
                     </label>
                     <select
+                      aria-label={tr("Harness", "하네스")}
                       value={harness}
                       onChange={(e) => {
                         const h = e.target.value as HarnessId;
@@ -797,6 +802,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Model", "모델")}
                     </label>
                     <ModelSelect
+                      aria-label={tr("Model", "모델")}
                       harness={harness}
                       harnesses={targets?.harnesses ?? []}
                       value={model}
@@ -809,6 +815,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Execution Mode", "실행 모드")}
                     </label>
                     <select
+                      aria-label={tr("Execution Mode", "실행 모드")}
                       value={mode}
                       onChange={(e) => setMode(e.target.value as "single" | "pipeline")}
                       className="surface-input h-9 w-full px-2.5"
@@ -826,6 +833,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                     {tr("Pipeline", "파이프라인")}
                   </label>
                   <select
+                    aria-label={tr("Pipeline", "파이프라인")}
                     value={pipelineId}
                     onChange={(e) => setPipelineId(e.target.value)}
                     className="surface-input h-9 w-full px-2.5"
@@ -846,6 +854,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Target Thread", "대상 스레드")}
                     </label>
                     <select
+                      aria-label={tr("Target Thread", "대상 스레드")}
                       value={targetId}
                       onChange={(e) => setTargetId(e.target.value)}
                       className="surface-input h-9 w-full px-2.5"
@@ -863,6 +872,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Harness", "발송 하네스")}
                     </label>
                     <select
+                      aria-label={tr("Harness", "발송 하네스")}
                       value={harness}
                       onChange={(e) => setHarness(e.target.value as HarnessId)}
                       className="surface-input h-9 w-full px-2.5"
@@ -885,6 +895,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                         {tr("Harness", "하네스")}
                       </label>
                       <select
+                        aria-label={tr("Harness", "하네스")}
                         value={harness}
                         onChange={(e) => setHarness(e.target.value as HarnessId)}
                         className="surface-input h-9 w-full px-2.5"
@@ -901,6 +912,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                         {tr("Session ID", "세션 ID")}
                       </label>
                       <input
+                        aria-label={tr("Session ID", "세션 ID")}
                         value={targetId}
                         onChange={(e) => setTargetId(e.target.value)}
                         placeholder={tr("Enter session UUID", "세션 UUID 입력")}
@@ -965,6 +977,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                 <div>
                   <label className="mb-1 block text-[12px] text-ink-2">Webhook URL</label>
                   <input
+                    aria-label="Webhook URL"
                     value={targetId}
                     onChange={(e) => setTargetId(e.target.value)}
                     placeholder="https://hooks.slack.com/services/..."
@@ -979,6 +992,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                     {tr("Recurrence", "반복 방식")}
                   </label>
                   <select
+                    aria-label={tr("Recurrence", "반복 방식")}
                     value={scheduleType}
                     onChange={(e) =>
                       setScheduleType(e.target.value as "interval" | "cron" | "once")
@@ -997,6 +1011,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Interval (min)", "반복 간격 (분)")}
                     </label>
                     <input
+                      aria-label={tr("Interval (min)", "반복 간격 (분)")}
                       type="number"
                       min={1}
                       max={43200}
@@ -1011,6 +1026,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Cron Expression", "Cron 표현식")}
                     </label>
                     <input
+                      aria-label={tr("Cron Expression", "Cron 표현식")}
                       value={cronExpr}
                       onChange={(e) => setCronExpr(e.target.value)}
                       className="surface-input h-9 w-full px-3 font-mono text-[12px]"
@@ -1022,6 +1038,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                       {tr("Run At", "실행 시각")}
                     </label>
                     <input
+                      aria-label={tr("Run At", "실행 시각")}
                       type="datetime-local"
                       value={onceTime}
                       onChange={(e) => setOnceTime(e.target.value)}
@@ -1099,6 +1116,7 @@ export function SchedulerView({ project, pipelines, settings }: SchedulerViewPro
                   {tr("Message", "보낼 메시지")}
                 </label>
                 <textarea
+                  aria-label={tr("Message", "보낼 메시지")}
                   rows={3}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
