@@ -1,4 +1,18 @@
-# Braid
+<p align="center">
+  <img src="docs/assets/braid-icon.svg" width="112" height="112" alt="Braid icon">
+</p>
+
+<h1 align="center">Braid</h1>
+
+<p align="center">
+  <a href="https://github.com/Hong-Iron/braid/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hong-Iron/braid?sort=semver"></a>
+  <a href="https://github.com/Hong-Iron/braid/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Hong-Iron/braid/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-3c873a">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Braid home: contribution graph, calendar and TODOs" width="900">
+</p>
 
 **Token-saving 4-engine multi-agent orchestration cockpit** weaving **Claude Code (`claude`)**, **Antigravity (`agy`)**, **OpenAI Codex (`codex`)**, and **Hermes Agent (`hermes`, local `$0` LLM)** in one local web workspace — preserving every native CLI capability while routing, compressing handoffs, renewing 5-hour quota windows, compounding project knowledge, and verifying every change through a 4-stage Trust Pyramid.
 
@@ -57,7 +71,7 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
 - **Local-Only API Guard**
   - The server binds to `127.0.0.1` and additionally rejects non-loopback `Host` headers (DNS rebinding), foreign `Origin` headers on HTTP and WebSocket (cross-site requests from any open web page), and `Sec-Fetch-Site: cross-site` API calls (`server/services/local-guard.ts`). Local CLIs, the MCP bridge, and the Vite dev server keep working.
 - **4-Stage Trust Pyramid & Harness Verification (`npm run verify`)**
-  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 76 files with agent-remediation error messages (`0` violations).
+  1. **Deterministic Architecture Lint**: 6 structural/safety rules across 78 files with agent-remediation error messages (`0` violations).
   2. **Feature Map & Standard CLI**: [docs/feature-map.yaml](docs/feature-map.yaml) + [FEATURE_MAP.md](FEATURE_MAP.md) (`73/73` verified paths) + `scripts/braid-cli.ts`.
   3. **Runtime Evidence, PBT & Adversarial Stress**: 19 core integration tests + 5 `fast-check` PBT suites + 12 adversarial fuzz/security/concurrency suites (7,500+ randomized inputs + 300-step API state-machine fuzz, `0` HTTP 500s).
   4. **Formal Verification**: TLA+ spec ([docs/formal/BraidConcurrency.tla](docs/formal/BraidConcurrency.tla)) verified via bounded state-space model checker (`28` states, `48` transitions, `0` deadlocks) + mathematical invariant proofs.
@@ -66,13 +80,49 @@ Measured directly on Braid's own 64-file (1.36 MB) TypeScript repository using t
 
 ---
 
-## Quick Start
+## Screenshots
 
-### Prerequisites
-- **Node.js 22.13+** (uses the built-in `node:sqlite` module without flags)
-- One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid automatically detects installed harnesses and falls back gracefully).
+Captured from a demo workspace with sample data.
 
-### Install & Run
+| Workspace | Tasks Board |
+| --- | --- |
+| ![Workspace](docs/screenshots/workspace.png) | ![Tasks Board](docs/screenshots/tasks.png) |
+| **Tokens & Cost** | **Roles & Pipelines** |
+| ![Tokens & Cost](docs/screenshots/telemetry.png) | ![Roles & Pipelines](docs/screenshots/routing.png) |
+| **Knowledge Journal** | **Settings** |
+| ![Knowledge Journal](docs/screenshots/knowledge.png) | ![Settings](docs/screenshots/settings.png) |
+
+---
+
+## Install
+
+### One-line install (macOS, Linux)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Hong-Iron/braid/main/install.sh | sh
+```
+
+This downloads the standalone `braid` executable for your platform from the [latest release](https://github.com/Hong-Iron/braid/releases/latest), checks its SHA-256, and puts it in `~/.local/bin` (`BRAID_INSTALL_DIR` changes that, `BRAID_VERSION=v0.2.0` pins a version). It has Node built in, so nothing else is needed to run it.
+
+```bash
+braid                 # starts the cockpit and opens http://127.0.0.1:4310
+braid --port 4400     # another port;  --no-open  skips the browser
+braid mcp-bridge      # the stdio MCP bridge that CLIs launch
+braid --version
+```
+
+Data lives in `~/.braid/data` (override with `BRAID_DATA_DIR`). To update, run the install command again; Braid tells you when a new release is out.
+
+**Windows:** download `braid-<version>-win32-x64.tar.gz` from the releases page, extract `braid.exe`, and run it.
+
+> **macOS note:** the binaries are ad hoc signed, not notarized. The install script avoids Gatekeeper's quarantine, but if you download the archive in a browser, macOS will refuse to open it; run `xattr -d com.apple.quarantine braid` once on the extracted file, or use the script.
+
+### Requirements
+
+- One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid detects installed harnesses and falls back gracefully).
+- From source only: **Node.js 22.13+** (uses the built-in `node:sqlite` module without flags).
+
+### Run from source
 
 ```bash
 git clone https://github.com/Hong-Iron/braid.git
@@ -84,17 +134,18 @@ npm start
 
 Open **http://127.0.0.1:4310** in your browser.
 
-### Standalone Executable
-
-Build a single `braid` executable (server + web UI, no `npm install` needed to run it):
+### Build the executable yourself
 
 ```bash
-npm run build:exe
-./release/braid-<version>-<platform>-<arch>          # opens http://127.0.0.1:4310
-./release/braid-<version>-<platform>-<arch> --help   # --port, --no-open, mcp-bridge
+npm run build:exe        # -> release/braid-<version>-<platform>-<arch>
+sh scripts/package-exe.sh  # -> .tar.gz + .sha256, as attached to releases
 ```
 
-The executable keeps its data in `~/.braid/data` (override with `BRAID_DATA_DIR`). It needs a Node 25.5+ binary built with single-executable support; Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case.
+This needs a Node 25.5+ binary built with single-executable support. Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case. Publishing a GitHub release runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and attaches the macOS (arm64), Linux (x64) and Windows (x64) executables.
+
+### Adding projects
+
+In **Workspace › + Add** or **Settings › Projects & MCP**, press **Choose…** to pick the folder in Finder (the system folder dialog on Windows and Linux), or type the path.
 
 ### Update Notifications
 

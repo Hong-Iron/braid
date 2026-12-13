@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FolderPathInput, folderBaseName } from "../components/FolderPathInput";
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -2080,12 +2081,11 @@ export function WorkspaceView({
 
               <label className="block space-y-1 text-ink-2">
                 <span>{tr("Local Folder Path", "로컬 폴더 경로")}</span>
-                <input
+                <FolderPathInput
                   value={newProjPath}
-                  onChange={(e) => setNewProjPath(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && void handleQuickCreateProject()}
-                  placeholder="/Users/.../my-project"
-                  className="surface-input h-9 w-full px-3 font-mono text-[12px]"
+                  onChange={setNewProjPath}
+                  onPicked={(p) => setNewProjName((name) => name.trim() || folderBaseName(p))}
+                  onEnter={() => void handleQuickCreateProject()}
                 />
               </label>
 

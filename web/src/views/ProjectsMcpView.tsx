@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FolderPathInput, folderBaseName } from "../components/FolderPathInput";
 import { Check, Copy, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { GitProjectSnapshot, HarnessId, McpServerEntry, Project } from "../types";
 import { api } from "../lib/api";
@@ -207,18 +208,19 @@ export function ProjectsMcpView({
               {tr("Add Local Project", "새 로컬 프로젝트 추가")}
             </div>
             {projError && <div className="text-[12px] text-negative">{projError}</div>}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
               <input
                 value={projName}
                 onChange={(e) => setProjName(e.target.value)}
                 placeholder={tr("Project name", "프로젝트 이름")}
+                aria-label={tr("Project name", "프로젝트 이름")}
                 className="surface-input h-9 px-3"
               />
-              <input
+              <FolderPathInput
                 value={projPath}
-                onChange={(e) => setProjPath(e.target.value)}
+                onChange={setProjPath}
+                onPicked={(p) => setProjName((name) => name.trim() || folderBaseName(p))}
                 placeholder="/Users/.../my-repo"
-                className="surface-input h-9 px-3 font-mono text-[12px]"
               />
             </div>
             <div className="flex gap-2">
