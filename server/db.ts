@@ -449,6 +449,15 @@ export class OrchestratorDB {
         (c) => c.name
       )
     );
+    const messageCols = new Set(
+      (this.db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).map(
+        (c) => c.name
+      )
+    );
+    if (!messageCols.has("notice_json")) {
+      this.db.exec("ALTER TABLE messages ADD COLUMN notice_json TEXT;");
+    }
+
     if (!threadCols.has("codex_thread_id")) {
       this.db.exec("ALTER TABLE threads ADD COLUMN codex_thread_id TEXT;");
     }
@@ -1461,8 +1470,8 @@ export class OrchestratorDB {
         `INSERT INTO messages (
           id, thread_id, role, harness, model, content, thinking, tool_calls_json,
           handoff_meta_json, input_tokens, output_tokens, cache_read_tokens,
-          cost_usd, duration_ms, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          cost_usd, duration_ms, status, created_at, notice_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1480,7 +1489,8 @@ export class OrchestratorDB {
         msg.costUsd ?? 0,
         msg.durationMs ?? 0,
         msg.status ?? "done",
-        now
+        now,
+        msg.notice ? JSON.stringify(msg.notice) : null
       );
     return this.getMessage(id)!;
   }
@@ -1554,6 +1564,7 @@ export class OrchestratorDB {
       thinking: row.thinking ? String(row.thinking) : null,
       toolCalls: safeJsonParse(row.tool_calls_json as string, []),
       handoffMeta: safeJsonParse(row.handoff_meta_json as string, null),
+      notice: safeJsonParse(row.notice_json as string, null),
       inputTokens: Number(row.input_tokens ?? 0),
       outputTokens: Number(row.output_tokens ?? 0),
       cacheReadTokens: Number(row.cache_read_tokens ?? 0),

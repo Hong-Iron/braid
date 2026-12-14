@@ -37,7 +37,8 @@ flowchart LR
 - Click another engine in the thread header (or pick it in the composer). Braid builds a handoff packet from the thread: the goal, a distilled recent history, the files touched and a summary of the diff. The next CLI starts from that packet instead of a blank session.
 - The packet is made deterministically by default. A local Hermes model can compress long threads further, at no API cost.
 - Pipelines do the same between stages (for example plan with one engine, code with another).
-- **What it does not do yet:** Braid does not detect a CLI hitting its own usage limit. You switch with one click. In Auto mode, daily budget limits you set in Braid can switch engines for you, and a missing CLI falls back to an installed one. Both leave a note in the thread.
+- **When a CLI hits its usage limit:** if a turn ends because the CLI ran into its own usage, quota or rate limit (Claude's session/5-hour/weekly limits, Codex's usage limit and quota errors, AGY's quota errors), Braid marks the turn and posts a note with one button per other installed engine. A click hands the thread's context to that engine and re-runs the same request there. In Auto mode Braid does this by itself and says so in the thread. Daily budget limits you set in Braid, and a missing CLI, also switch engines in Auto mode and leave a note.
+- **What it does not do yet:** it only reacts once a turn has failed on the limit; it does not read how much quota is left and switch beforehand. Limits are recognised from the messages each CLI prints, so a CLI that changes its wording can slip through until Braid is updated.
 
 **About benchmarks:** earlier versions of this README showed savings figures (-91% cost and others). Most of those rested on assumptions in the benchmark script, so they have been removed until real tasks are measured with and without Braid. See [docs/BENCHMARK.md](docs/BENCHMARK.md).
 

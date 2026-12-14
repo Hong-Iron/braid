@@ -139,6 +139,8 @@ export interface ThreadMessage {
   thinking: string | null;
   toolCalls: ToolCallItem[];
   handoffMeta: HandoffMetadata | null;
+  /** Structured meaning of a system note, e.g. a CLI usage limit with engines to hand off to. */
+  notice?: MessageNotice | null;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -146,6 +148,18 @@ export interface ThreadMessage {
   durationMs: number;
   status: "streaming" | "done" | "error" | "cancelled";
   createdAt: number;
+}
+
+export interface MessageNotice {
+  kind: "usage_limit";
+  /** The engine that hit its limit. */
+  harness: HarnessId;
+  /** When it resets, in the CLI's own words, if it said. */
+  resetsHint?: string;
+  /** Installed engines the thread can continue on. */
+  targets: HarnessId[];
+  /** Set when Auto mode already moved the turn to this engine. */
+  autoSwitchedTo?: HarnessId | null;
 }
 
 export interface PipelineStage {

@@ -10,6 +10,7 @@ import {
   type HarnessAdapter,
 } from "./base.js";
 import type { HarnessModelOption, HarnessStatus, PermissionMode } from "../types.js";
+import { detectUsageLimit } from "./limits.js";
 
 function discoverClaudeModels(): {
   activeModel: string;
@@ -269,6 +270,9 @@ export class ClaudeAdapter implements HarnessAdapter {
     let cacheReadTokens = 0;
     let costUsd: number | null = null;
     let errorMsg: string | undefined;
+    // Claude Code marks API failures on the assistant message: error "rate_limit" is its usage limit.
+    let apiError: string | null = null;
+    let apiErrorText = "";
 
     const toolStartMap = new Map<string, number>();
 
@@ -329,8 +333,15 @@ export class ClaudeAdapter implements HarnessAdapter {
 
         if (type === "assistant" && obj.message && typeof obj.message === "object") {
           const message = obj.message as Record<string, unknown>;
-          if (typeof message.model === "string") resolvedModel = message.model;
+          if (typeof message.model === "string" && message.model !== "<synthetic>") resolvedModel = message.model;
           const content = Array.isArray(message.content) ? message.content : [];
+          if (typeof obj.error === "string" && obj.error) {
+            apiError = obj.error;
+            apiErrorText = content
+              .map((c) => (c && typeof c === "object" && (c as { type?: unknown }).type === "text" ? String((c as { text?: unknown }).text ?? "") : ""))
+              .join("")
+              .trim();
+          }
           for (const block of content) {
             if (!block || typeof block !== "object") continue;
             const b = block as Record<string, unknown>;
@@ -433,9 +444,13 @@ export class ClaudeAdapter implements HarnessAdapter {
     });
 
     const durationMs = Date.now() - startedAt;
+    if (apiError && !errorMsg) {
+      errorMsg = apiErrorText || `Claude API error: ${apiError}`;
+    }
     if (exitCode !== 0 && !errorMsg) {
       errorMsg = stderr.trim() || `claude exited with code ${exitCode}`;
     }
+    const usageLimit = detectUsageLimit("claude", errorMsg, { flagged: apiError === "rate_limit" });
 
     return {
       text,
@@ -450,6 +465,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       durationMs,
       exitCode,
       error: errorMsg,
+      usageLimit,
     };
   }
 }

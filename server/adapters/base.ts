@@ -9,6 +9,7 @@ import type {
   PermissionMode,
   StreamEvent,
 } from "../types.js";
+import type { UsageLimitHit } from "./limits.js";
 
 export interface AdapterRunOptions {
   prompt: string;
@@ -39,6 +40,8 @@ export interface AdapterRunResult {
   durationMs: number;
   exitCode: number;
   error?: string;
+  /** Set when the turn ended because the CLI hit its own usage/rate limit. */
+  usageLimit?: UsageLimitHit | null;
 }
 
 export interface HarnessAdapter {
