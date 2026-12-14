@@ -137,6 +137,11 @@ export function classifyPromptPurpose(prompt: string): {
     /\b(?:race condition|deadlock|memory leak|root cause|deep debug|heisenbug)\b|메모리 누수|원인 분석|크래시|교착|아키텍처 개편|대규모 리팩터링/;
   const change =
     /\b(?:fix|implement|add|edit|modify|refactor|build|create|rename|remove|delete|migrate)\b|고쳐|수정해|구현해|추가해|만들어|작성해|바꿔|변경해|리팩터링해|삭제해|지원하도록/;
+  // A bug report asks for a code change even without a verb like "fix":
+  // "the nightly cron job never fires on Mondays" is about code, not a monitoring job.
+  // A failure inside a condition ("alert me if the backup doesn't run") is still monitoring.
+  const bugReport =
+    /\b(?:bugs?|buggy|broken|regression)\b|버그|오작동|(?<!\b(?:if|when|whether|unless)\s+(?:[\w-]+\s+){0,4})\b(?:doesn't|does not|didn't|did not|isn't|is not|won't|will not|never|only|fails? to|stopped)\s+(?:\w+\s+)?(?:work|fire|run|trigger|start|match|execute)\w*\b|(?:작동|동작|실행)(?:하지|되지) 않/;
   const review = /\b(?:review|audit|code review|check (?:the )?diff)\b|리뷰|검토|코드 점검|pr 확인/;
   const periodic =
     /\b(?:monitor(?:ing)?|health ?check|status check|every (?:hour|day|morning|night|week)|daily|hourly|nightly|periodic(?:ally)?)\b|모니터링|정기|주기적|헬스체크|매일|매시간|매주/;
@@ -154,6 +159,9 @@ export function classifyPromptPurpose(prompt: string): {
   if (review.test(p)) {
     return { purpose: "review", confidence: 0.82, reason: "리뷰/검증 요청 → 저비용 검증 슬롯 적합" };
   }
+  if (bugReport.test(p)) {
+    return { purpose: "code", confidence: 0.8, reason: "버그 보고(오작동 설명) → 표준 구현 슬롯 배정" };
+  }
   if (periodic.test(p)) {
     return { purpose: "monitor", confidence: 0.85, reason: "주기적 점검 요청 → 고정비 $0 Hermes 모니터링 슬롯 배정" };
   }
@@ -169,12 +177,61 @@ export function classifyPromptPurpose(prompt: string): {
   return { purpose: "code", confidence: 0.75, reason: "일반 코드 구현 요청 → 표준 구현 슬롯 배정" };
 }
 
+/**
+ * Per-run cost cap (`--max-budget-usd` for Claude) for a route.
+ *
+ * A cap belongs to the role or routing rule that sets it, and it is sized for that
+ * role's or rule's own engine: the default "monitor" rule, for example, sends work to
+ * free local Hermes, so a $0.10 cap there costs nothing to keep. When the user picks
+ * an engine explicitly (not "auto") and it is not the engine the role or rule was
+ * written for, that cap does not carry over to the chosen engine: a normal coding
+ * turn on Claude would otherwise be killed within seconds by a cap meant for Hermes.
+ * The cap still applies when
+ *  - the user picked the role itself (roleId), since they chose its settings, or
+ *  - the explicit engine is the role's/rule's own engine, since the cap was set for it.
+ * A cap of 0 means "no cap" everywhere.
+ */
+export function pickBudgetCap(input: {
+  harness: HarnessId;
+  hasExplicitHarness: boolean;
+  roleChosenByUser: boolean;
+  projectRole?: ProjectRole;
+  rule?: RoutingRule;
+}): { maxBudgetUsd: number; budgetSource?: string } {
+  const { harness, hasExplicitHarness, roleChosenByUser, projectRole, rule } = input;
+  const candidates: Array<{ cap: number; engine: HarnessId; source: string; pinned: boolean }> = [];
+  if (projectRole) {
+    candidates.push({
+      cap: projectRole.maxBudgetUsd,
+      engine: projectRole.harness,
+      source: `프로젝트 역할 "${projectRole.name}"`,
+      pinned: roleChosenByUser,
+    });
+  }
+  if (rule) {
+    candidates.push({
+      cap: rule.maxBudgetUsd,
+      engine: rule.primaryHarness,
+      source: `라우팅 규칙 "${rule.purpose}"`,
+      pinned: false,
+    });
+  }
+  // The first source that exists decides, as before: a role's 0 still means "no cap".
+  const first = candidates[0];
+  if (!first || !(first.cap > 0)) return { maxBudgetUsd: 0 };
+  if (hasExplicitHarness && !first.pinned && first.engine !== harness) return { maxBudgetUsd: 0 };
+  return { maxBudgetUsd: first.cap, budgetSource: first.source };
+}
+
 export interface RouteDecision {
   purpose: TaskPurpose;
   harness: HarnessId;
   model: string;
   effort: EffortLevel;
+  /** Per-run cost cap in USD; 0 = no cap. */
   maxBudgetUsd: number;
+  /** Where maxBudgetUsd came from, e.g. `routing rule "monitor"`; undefined when there is no cap. */
+  budgetSource?: string;
   reason: string;
   roleId?: string;
   roleName?: string;
@@ -233,7 +290,13 @@ export class SmartRouter {
         : projectRole?.model || rule?.primaryModel || this.defaultModelForHarness(harness));
     let effort: EffortLevel =
       input.explicitEffort ?? projectRole?.effort ?? rule?.effort ?? "medium";
-    const maxBudgetUsd = projectRole?.maxBudgetUsd ?? rule?.maxBudgetUsd ?? 0; // 0 = no cap
+    const { maxBudgetUsd, budgetSource } = pickBudgetCap({
+      harness,
+      hasExplicitHarness,
+      roleChosenByUser: Boolean(input.roleId),
+      projectRole,
+      rule,
+    });
     let reason = projectRole
       ? `[프로젝트 역할: ${projectRole.name}] ${projectRole.description || `${harness}/${model} 배정`}`
       : classified.reason;
@@ -322,6 +385,7 @@ export class SmartRouter {
       model,
       effort,
       maxBudgetUsd,
+      budgetSource,
       reason,
       roleId: projectRole?.id,
       roleName: projectRole?.name,

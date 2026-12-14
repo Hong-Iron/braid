@@ -379,6 +379,7 @@ async function handleToolCall(
       effort: decision.effort,
       permissionMode: "acceptEdits",
       maxBudgetUsd: decision.maxBudgetUsd,
+      budgetSource: decision.budgetSource,
       onEvent: () => {},
     });
 

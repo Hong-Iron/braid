@@ -438,10 +438,8 @@ export class ClaudeAdapter implements HarnessAdapter {
           }
           if (obj.is_error) {
             const subtype = typeof obj.subtype === "string" ? obj.subtype : "";
-            if (/budget/i.test(subtype) && options.maxBudgetUsd) {
-              errorMsg =
-                `Claude가 설정된 1회 비용 상한($${options.maxBudgetUsd})에 도달해 중단했습니다. ` +
-                "라우팅 규칙이나 프로젝트 역할의 상한을 올리거나 비우면(상한 없음) 계속할 수 있습니다.";
+            if (/budget/i.test(subtype)) {
+              errorMsg = budgetStopMessage(options.maxBudgetUsd, options.budgetSource, costUsd);
             } else {
               errorMsg =
                 typeof obj.result === "string" && obj.result
@@ -478,4 +476,22 @@ export class ClaudeAdapter implements HarnessAdapter {
       usageLimit,
     };
   }
+}
+
+/**
+ * Message for a Claude run that `--max-budget-usd` stopped (result subtype
+ * `error_max_budget_usd`): names the cap and the role or rule that set it.
+ */
+export function budgetStopMessage(
+  capUsd: number | undefined,
+  source: string | undefined,
+  spentUsd: number | null
+): string {
+  const cap = capUsd && capUsd > 0 ? `$${capUsd}` : "설정된 값";
+  const from = source ? `${source}의 ` : "";
+  const spent = typeof spentUsd === "number" ? ` (사용: $${Number(spentUsd.toFixed(4))})` : "";
+  const where = source
+    ? `${source}의 상한을 올리거나 비우면(상한 없음) 계속할 수 있습니다.`
+    : "라우팅 규칙이나 프로젝트 역할의 상한을 올리거나 비우면(상한 없음) 계속할 수 있습니다.";
+  return `Claude가 ${from}1회 비용 상한(${cap}, --max-budget-usd)에 도달해 중단했습니다${spent}. ${where}`;
 }
