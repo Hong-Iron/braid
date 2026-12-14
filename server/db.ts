@@ -76,6 +76,7 @@ export class OrchestratorDB {
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.migrate();
     this.seedDefaults();
+    this.clearOldDefaultCaps();
   }
 
   private migrate(): void {
@@ -493,6 +494,44 @@ export class OrchestratorDB {
     }
   }
 
+  /**
+   * Older versions seeded cost caps per purpose and role ($0.10-$5) and daily
+   * spend limits with auto-downgrade. Caps are now opt-in: clear the values that
+   * are still exactly the old defaults, and keep anything the user changed.
+   * Runs once per database (PRAGMA user_version).
+   */
+  private clearOldDefaultCaps(): void {
+    const version = Number(
+      (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
+    );
+    if (version >= 1) return;
+    const ruleCaps: Array<[string, number]> = [
+      ["explore", 0.25], ["summarize", 0.2], ["plan", 1.5], ["code", 2.5],
+      ["deep-debug", 5.0], ["review", 0.5], ["monitor", 0.1],
+    ];
+    const clearRule = this.db.prepare(
+      "UPDATE routing_rules SET max_budget_usd = 0 WHERE purpose = ? AND abs(max_budget_usd - ?) < 1e-9"
+    );
+    for (const [purpose, cap] of ruleCaps) clearRule.run(purpose, cap);
+    const roleCaps: Array<[string, number]> = [
+      ["scout", 0.25], ["architect", 1.5], ["engineer", 2.5], ["qa-reviewer", 0.8],
+    ];
+    const clearRole = this.db.prepare(
+      "UPDATE project_roles SET max_budget_usd = 0 WHERE slug = ? AND abs(max_budget_usd - ?) < 1e-9"
+    );
+    for (const [slug, cap] of roleCaps) clearRole.run(slug, cap);
+    const policies: Array<[string, number, number, number]> = [
+      ["global", 2_000_000, 15, 1], ["claude", 500_000, 8, 1], ["agy", 1_000_000, 5, 1],
+      ["hermes", 5_000_000, 2, 0], ["codex", 800_000, 8, 1],
+    ];
+    const clearPolicy = this.db.prepare(
+      `UPDATE budget_policies SET daily_token_limit = 0, daily_usd_limit = 0, auto_downgrade = 0
+       WHERE scope = ? AND daily_token_limit = ? AND abs(daily_usd_limit - ?) < 1e-9 AND auto_downgrade = ?`
+    );
+    for (const [scope, tok, usd, auto] of policies) clearPolicy.run(scope, tok, usd, auto);
+    this.db.exec("PRAGMA user_version = 1");
+  }
+
   private seedDefaults(): void {
     const now = Date.now();
 
@@ -544,7 +583,7 @@ export class OrchestratorDB {
           effort: "low",
           fallbackHarness: "agy",
           fallbackModel: "flash",
-          maxBudgetUsd: 0.25,
+          maxBudgetUsd: 0,
           autoCompressHandoff: true,
         },
         {
@@ -556,7 +595,7 @@ export class OrchestratorDB {
           effort: "low",
           fallbackHarness: "agy",
           fallbackModel: "flash",
-          maxBudgetUsd: 0.2,
+          maxBudgetUsd: 0,
           autoCompressHandoff: true,
         },
         {
@@ -568,7 +607,7 @@ export class OrchestratorDB {
           effort: "high",
           fallbackHarness: "claude",
           fallbackModel: "sonnet",
-          maxBudgetUsd: 1.5,
+          maxBudgetUsd: 0,
           autoCompressHandoff: true,
         },
         {
@@ -580,7 +619,7 @@ export class OrchestratorDB {
           effort: "medium",
           fallbackHarness: "agy",
           fallbackModel: "pro",
-          maxBudgetUsd: 2.5,
+          maxBudgetUsd: 0,
           autoCompressHandoff: true,
         },
         {
@@ -592,7 +631,7 @@ export class OrchestratorDB {
           effort: "high",
           fallbackHarness: "agy",
           fallbackModel: "pro",
-          maxBudgetUsd: 5.0,
+          maxBudgetUsd: 0,
           autoCompressHandoff: true,
         },
         {
@@ -604,7 +643,7 @@ export class OrchestratorDB {
           effort: "medium",
           fallbackHarness: "hermes",
           fallbackModel: "qwen4-35b",
-          maxBudgetUsd: 0.5,
+          maxBudgetUsd: 0,
           autoCompressHandoff: true,
         },
         {
@@ -616,7 +655,7 @@ export class OrchestratorDB {
           effort: "low",
           fallbackHarness: "agy",
           fallbackModel: "flash",
-          maxBudgetUsd: 0.1,
+          maxBudgetUsd: 0,
           autoCompressHandoff: true,
         },
       ];
@@ -633,38 +672,38 @@ export class OrchestratorDB {
       const policies: BudgetPolicy[] = [
         {
           scope: "global",
-          dailyTokenLimit: 2_000_000,
-          dailyUsdLimit: 15.0,
+          dailyTokenLimit: 0,
+          dailyUsdLimit: 0,
           warnThresholdPct: 80,
-          autoDowngrade: true,
+          autoDowngrade: false,
           downgradeToHarness: "hermes",
           downgradeToModel: "qwen4-35b",
           updatedAt: now,
         },
         {
           scope: "claude",
-          dailyTokenLimit: 500_000,
-          dailyUsdLimit: 8.0,
+          dailyTokenLimit: 0,
+          dailyUsdLimit: 0,
           warnThresholdPct: 75,
-          autoDowngrade: true,
+          autoDowngrade: false,
           downgradeToHarness: "agy",
           downgradeToModel: "pro",
           updatedAt: now,
         },
         {
           scope: "agy",
-          dailyTokenLimit: 1_000_000,
-          dailyUsdLimit: 5.0,
+          dailyTokenLimit: 0,
+          dailyUsdLimit: 0,
           warnThresholdPct: 80,
-          autoDowngrade: true,
+          autoDowngrade: false,
           downgradeToHarness: "hermes",
           downgradeToModel: "qwen4-35b",
           updatedAt: now,
         },
         {
           scope: "hermes",
-          dailyTokenLimit: 5_000_000,
-          dailyUsdLimit: 2.0,
+          dailyTokenLimit: 0,
+          dailyUsdLimit: 0,
           warnThresholdPct: 90,
           autoDowngrade: false,
           downgradeToHarness: "hermes",
@@ -673,10 +712,10 @@ export class OrchestratorDB {
         },
         {
           scope: "codex",
-          dailyTokenLimit: 800_000,
-          dailyUsdLimit: 8.0,
+          dailyTokenLimit: 0,
+          dailyUsdLimit: 0,
           warnThresholdPct: 80,
-          autoDowngrade: true,
+          autoDowngrade: false,
           downgradeToHarness: "hermes",
           downgradeToModel: "qwen4-35b",
           updatedAt: now,
@@ -693,10 +732,10 @@ export class OrchestratorDB {
       if (!hasCodex) {
         this.upsertBudgetPolicy({
           scope: "codex",
-          dailyTokenLimit: 800_000,
-          dailyUsdLimit: 8.0,
+          dailyTokenLimit: 0,
+          dailyUsdLimit: 0,
           warnThresholdPct: 80,
-          autoDowngrade: true,
+          autoDowngrade: false,
           downgradeToHarness: "hermes",
           downgradeToModel: "qwen4-35b",
           updatedAt: now,
@@ -1033,7 +1072,7 @@ export class OrchestratorDB {
         input.effort ?? "medium",
         input.fallbackHarness ?? "agy",
         input.fallbackModel ?? "pro",
-        input.maxBudgetUsd ?? 2.0,
+        input.maxBudgetUsd ?? 0,
         input.systemPrompt ?? "",
         sortOrder,
         now,
@@ -1120,7 +1159,7 @@ export class OrchestratorDB {
         effort: "low",
         fallbackHarness: "agy",
         fallbackModel: "flash",
-        maxBudgetUsd: 0.25,
+        maxBudgetUsd: 0,
         systemPrompt:
           "역할: 코드 탐색가. 파일을 수정하지 말고 관련 경로, 함수 시그니처, 의존성, 핵심 제약사항만 간결한 불릿으로 정리하세요.",
       },
@@ -1134,7 +1173,7 @@ export class OrchestratorDB {
         effort: "high",
         fallbackHarness: "claude",
         fallbackModel: "sonnet",
-        maxBudgetUsd: 1.5,
+        maxBudgetUsd: 0,
         systemPrompt:
           "역할: 아키텍트. 과도한 추상화를 피하고 변경 파일 목록, 핵심 타입/API 계약, 검증 기준을 명확히 설계하세요.",
       },
@@ -1148,7 +1187,7 @@ export class OrchestratorDB {
         effort: "medium",
         fallbackHarness: "agy",
         fallbackModel: "pro",
-        maxBudgetUsd: 2.5,
+        maxBudgetUsd: 0,
         systemPrompt:
           "역할: 시니어 구현 엔지니어. 확정된 설계 범위만 정밀하게 수정하고 불필요한 재탐색을 줄여 토큰을 절약하세요.",
       },
@@ -1162,7 +1201,7 @@ export class OrchestratorDB {
         effort: "medium",
         fallbackHarness: "hermes",
         fallbackModel: "qwen4-35b",
-        maxBudgetUsd: 0.8,
+        maxBudgetUsd: 0,
         systemPrompt:
           "역할: QA/코드 리뷰어. git diff와 테스트 결과를 기반으로 결함, 타입 오류, 경계값 누락만 간결히 지적하세요.",
       },
@@ -1187,7 +1226,7 @@ export class OrchestratorDB {
       effort: (row.effort as EffortLevel) ?? "medium",
       fallbackHarness: (row.fallback_harness as HarnessId) ?? "agy",
       fallbackModel: String(row.fallback_model ?? ""),
-      maxBudgetUsd: Number(row.max_budget_usd ?? 2.0),
+      maxBudgetUsd: Number(row.max_budget_usd ?? 0),
       systemPrompt: String(row.system_prompt ?? ""),
       sortOrder: Number(row.sort_order ?? 0),
       createdAt: Number(row.created_at),

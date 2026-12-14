@@ -314,10 +314,12 @@ export function RoutingMatrixCard({
                         step="0.1"
                         min="0"
                         aria-label={`${label}: ${tr("Max USD per run", "1회 한도(USD)")}`}
-                        value={r.maxBudgetUsd}
+                        value={r.maxBudgetUsd || ""}
+                        placeholder={tr("None", "없음")}
+                        title={tr("Empty = no cap", "비우면 상한 없음")}
                         onChange={(e) =>
                           updateLocalRule(r.purpose, {
-                            maxBudgetUsd: Number(e.target.value),
+                            maxBudgetUsd: Number(e.target.value || 0),
                           })
                         }
                         className="surface-input h-8 w-16 px-2 text-right font-mono text-[12px] tabular-nums"

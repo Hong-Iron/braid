@@ -73,6 +73,19 @@ test("SmartRouter classifies purposes and computes $0 local Hermes savings vs Cl
     assert.equal(classifyPromptPurpose("프로젝트에서 인증 관련 파일 위치 찾아줘").purpose, "explore");
     assert.equal(classifyPromptPurpose("메모리 누수 크래시 원인 분석해줘").purpose, "deep-debug");
     assert.equal(classifyPromptPurpose("매일 정기 헬스체크 모니터링").purpose, "monitor");
+    // A coding request that mentions cron is not a monitoring job (benchmark T1).
+    assert.equal(
+      classifyPromptPurpose("Bug report: the cron expression `0 9 1 * 1` only fires on Mondays. Fix the cron evaluation.").purpose,
+      "code"
+    );
+    assert.equal(classifyPromptPurpose("cron 표현식 파서 버그 고쳐줘").purpose, "code");
+    // "do not edit" and a quoted commit title do not make a review a coding task (benchmark T3).
+    assert.equal(
+      classifyPromptPurpose('Review the latest commit (HEAD, "refactor: simplify input sanitizing") and note what each hunk changes. Do not edit any files.').purpose,
+      "review"
+    );
+    assert.equal(classifyPromptPurpose("수정 사항 검토해줘").purpose, "review");
+    assert.equal(classifyPromptPurpose("Run the health check every hour").purpose, "monitor");
 
     const localCost = estimateCostUsd("hermes", "qwen4-35b", {
       inputTokens: 100_000,
@@ -141,6 +154,25 @@ test("HandoffService compresses prior thread context into a compact structured p
       status: "done",
     });
 
+    // The last reply holds review notes the next agent must see in full.
+    const notes = `Review notes. ${"Hunk 1 swaps the clamp order; ".repeat(40)}FINDING-3: off-by-one in the day-of-week range.`;
+    db.createMessage({
+      threadId: thread.id,
+      role: "assistant",
+      harness: "hermes",
+      model: "qwen4-35b",
+      content: notes,
+      thinking: null,
+      toolCalls: [],
+      handoffMeta: null,
+      inputTokens: 1000,
+      outputTokens: 400,
+      cacheReadTokens: 0,
+      costUsd: 0,
+      durationMs: 300,
+      status: "done",
+    });
+
     const meta = await handoff.buildHandoffPacket({
       threadId: thread.id,
       projectPath: proj.path,
@@ -151,9 +183,12 @@ test("HandoffService compresses prior thread context into a compact structured p
 
     assert.equal(meta.fromHarness, "hermes");
     assert.equal(meta.toHarness, "claude");
-    assert.ok(meta.compressedTokens < meta.rawEstimatedTokens);
+    assert.ok(meta.compressedTokens < meta.rawEstimatedTokens, "older long output is still distilled");
     assert.ok(meta.tokensSaved > 0);
     assert.ok(meta.packet.includes("HERMES → CLAUDE"));
+    assert.ok(meta.packet.includes(notes), "the last reply is passed on whole");
+    assert.ok(!meta.packet.includes(bigLog), "older replies are shortened");
+    assert.ok(meta.packet.includes("서버 라우팅 구조를 파악하고 인증 미들웨어를 개선해줘"), "the goal is kept");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

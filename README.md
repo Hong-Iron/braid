@@ -34,7 +34,7 @@ flowchart LR
 
 ## How the handoff works
 
-- Click another engine in the thread header (or pick it in the composer). Braid builds a handoff packet from the thread: the goal, a distilled recent history, the files touched and a summary of the diff. The next CLI starts from that packet instead of a blank session.
+- Click another engine in the thread header (or pick it in the composer). Braid builds a handoff packet from the thread: the goal, a distilled recent history, the previous agent's last reply in full, the files touched, and the uncommitted diff. The next CLI starts from that packet instead of a blank session.
 - The packet is made deterministically by default. A local Hermes model can compress long threads further, at no API cost.
 - Pipelines do the same between stages (for example plan with one engine, code with another).
 - **When a CLI hits its usage limit:** if a turn ends because the CLI ran into its own usage, quota or rate limit (Claude's session/5-hour/weekly limits, Codex's usage limit and quota errors, AGY's quota errors), Braid marks the turn and posts a note with one button per other installed engine. A click hands the thread's context to that engine and re-runs the same request there. In Auto mode Braid does this by itself and says so in the thread. Daily budget limits you set in Braid, and a missing CLI, also switch engines in Auto mode and leave a note.
@@ -59,7 +59,7 @@ flowchart LR
   - `codex exec --json` / `codex exec resume <thread_id> --json`
   - Live model discovery directly from each CLI's local config (`~/.claude/settings.json`, `~/.hermes/config.yaml`, `~/.codex/config.toml`, and live `agy` catalog) with searchable dropdowns.
 - **Zero-Waste Cross-Harness Handoff (`/handoff`)**
-  - Seamlessly switch any active thread between `Hermes ↔ AGY ↔ Claude ↔ Codex` with a deterministic handoff packet (goal, recent history, touched files, diff summary), optionally compressed by a local Hermes model.
+  - Seamlessly switch any active thread between `Hermes ↔ AGY ↔ Claude ↔ Codex` with a deterministic handoff packet (goal, recent history, the last reply in full, touched files, the uncommitted diff), optionally compressed by a local Hermes model.
 - **Rolling 5-Hour Quota Window Renewal & Multi-Target Scheduler**
   - Automatically fires ultra-low-token pings (`haiku` / `flash` / `codex-mini-latest`) every `N` minutes (default `302 min = 5h 2m`) strictly inside your configured active hours (e.g. `07:00–23:00`), plus cron & one-shot delivery to Harnesses, Threads, Native Sessions, Telegram/Discord/Slack (`hermes send`), and HTTP Webhooks.
   - Always-visible sidebar HUD tracking remaining **5-hour** & **weekly** quotas across all 4 engines.

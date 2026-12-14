@@ -437,7 +437,17 @@ export class ClaudeAdapter implements HarnessAdapter {
             cacheReadTokens = Number(usage.cache_read_input_tokens ?? 0);
           }
           if (obj.is_error) {
-            errorMsg = typeof obj.result === "string" ? obj.result : "Claude execution error";
+            const subtype = typeof obj.subtype === "string" ? obj.subtype : "";
+            if (/budget/i.test(subtype) && options.maxBudgetUsd) {
+              errorMsg =
+                `Claude가 설정된 1회 비용 상한($${options.maxBudgetUsd})에 도달해 중단했습니다. ` +
+                "라우팅 규칙이나 프로젝트 역할의 상한을 올리거나 비우면(상한 없음) 계속할 수 있습니다.";
+            } else {
+              errorMsg =
+                typeof obj.result === "string" && obj.result
+                  ? obj.result
+                  : `Claude execution error${subtype ? ` (${subtype})` : ""}`;
+            }
           }
         }
       },

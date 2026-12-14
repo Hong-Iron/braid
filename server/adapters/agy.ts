@@ -59,6 +59,15 @@ export function describeAgyStep(su: Record<string, unknown>): {
 }
 
 /** Explains an empty agy turn whose tools were auto-denied in headless mode. */
+export function agyContinueAfterDenialPrompt(denied: string[]): string {
+  return (
+    `Your last step (${denied.join(", ")}) was denied: this session is headless and cannot approve it, ` +
+    "and approval will not come. Do not try to run commands. Finish the original task now with what you " +
+    "have already read (read files again if you need to), and write your complete answer. " +
+    "Mention any command you could not run."
+  );
+}
+
 export function agyDeniedMessage(denied: string[], permissionMode?: string): string {
   const what = denied.join(", ");
   return permissionMode === "bypass"
@@ -282,19 +291,19 @@ export class AgyAdapter implements HarnessAdapter {
       ? `${options.systemAppend}\n\n---\n\n${options.prompt}`
       : options.prompt;
 
-    const args: string[] = ["-p", fullPrompt, "--output-format", "stream-json"];
-
-    let modelArgs = agyModelArgs(options.model, options.effort);
     const mode = mapAgyMode(options.permissionMode);
-    if (mode) {
-      args.push("--mode", mode);
-    }
-    if (options.permissionMode === "bypass") {
-      args.push("--dangerously-skip-permissions");
-    }
-    if (options.nativeSessionId) {
-      args.push("--conversation", options.nativeSessionId);
-    }
+    const buildArgs = (prompt: string, conversation: string | null): string[] => {
+      const a = ["-p", prompt, "--output-format", "stream-json"];
+      if (mode) a.push("--mode", mode);
+      if (options.permissionMode === "bypass") a.push("--dangerously-skip-permissions");
+      if (conversation) a.push("--conversation", conversation);
+      return a;
+    };
+    let args = buildArgs(fullPrompt, options.nativeSessionId ?? null);
+    let modelArgs = agyModelArgs(options.model, options.effort);
+    // Usage and denials from a first attempt that ended on a denied tool (see below).
+    let continuedAfter: string[] | null = null;
+    const carried = { input: 0, output: 0, cache: 0, thinking: 0, tools: 0 };
 
     let text = "";
     let thinking = "";
@@ -310,7 +319,7 @@ export class AgyAdapter implements HarnessAdapter {
 
     let exitCode = 0;
     let stderr = "";
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       text = "";
       thinking = "";
       inputTokens = 0;
@@ -465,7 +474,41 @@ export class AgyAdapter implements HarnessAdapter {
         modelArgs = withoutAgyEffort(modelArgs);
         continue;
       }
+      // Headless agy ends the whole turn at the first tool it is not allowed to run, even
+      // halfway through a task, and an instruction to carry on does not stop it. Continue the
+      // same conversation once and ask it to finish without that tool.
+      if (
+        !continuedAfter &&
+        !text.trim() &&
+        !errorMsg &&
+        exitCode === 0 &&
+        deniedActions.length > 0 &&
+        nativeSessionId &&
+        options.permissionMode !== "bypass" &&
+        !options.signal?.aborted
+      ) {
+        continuedAfter = [...deniedActions];
+        carried.input += inputTokens;
+        carried.output += outputTokens;
+        carried.cache += cacheReadTokens;
+        carried.thinking += thinkingTokens;
+        carried.tools += completedTools;
+        args = buildArgs(agyContinueAfterDenialPrompt(continuedAfter), nativeSessionId);
+        continue;
+      }
       break;
+    }
+
+    if (continuedAfter) {
+      inputTokens += carried.input;
+      outputTokens += carried.output;
+      cacheReadTokens += carried.cache;
+      thinkingTokens += carried.thinking;
+      completedTools += carried.tools;
+      for (const d of continuedAfter) if (!deniedActions.includes(d)) deniedActions.push(d);
+      if (text.trim()) {
+        text = `_(${continuedAfter.join(", ")} 실행이 자동 거부되어 AGY가 멈췄고, 같은 대화에서 명령 없이 마무리하도록 한 번 더 요청했습니다)_\n\n${text}`;
+      }
     }
 
     const durationMs = Date.now() - startedAt;

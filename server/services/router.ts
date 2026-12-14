@@ -125,75 +125,48 @@ export function classifyPromptPurpose(prompt: string): {
   confidence: number;
   reason: string;
 } {
-  const p = prompt.toLowerCase();
+  // Quoted text (commit titles, code, file contents) and negated instructions
+  // ("do not edit", "수정하지 마") say nothing about what the user wants done.
+  const p = prompt
+    .toLowerCase()
+    .replace(/`[^`]*`|"[^"\n]*"|“[^”\n]*”/g, " ")
+    .replace(/\b(?:do not|don't|dont|never|without)\s+(?:\w+\s+){0,2}?(?:edit|modify|change|touch|write|fix|implement)\w*/g, " ")
+    .replace(/(?:수정|변경|편집|작성)(?:하지|은 하지|는 하지)\s*(?:마|말)\S*|수정 금지|건드리지\s*마\S*/g, " ");
 
-  if (
-    /(찾아|검색|탐색|어디에|구조 파악|파일 구조|파일 목록|로그 분석|grep|find|list|inspect|scan|읽어)/.test(p) &&
-    !/(수정|고쳐|구현|작성|refactor|fix|implement|edit|build)/.test(p)
-  ) {
-    return {
-      purpose: "explore",
-      confidence: 0.86,
-      reason: "읽기 전용 탐색/분석 요청 → 로컬 모델(Hermes) 오프로딩 적합",
-    };
+  const hardDebug =
+    /\b(?:race condition|deadlock|memory leak|root cause|deep debug|heisenbug)\b|메모리 누수|원인 분석|크래시|교착|아키텍처 개편|대규모 리팩터링/;
+  const change =
+    /\b(?:fix|implement|add|edit|modify|refactor|build|create|rename|remove|delete|migrate)\b|고쳐|수정해|구현해|추가해|만들어|작성해|바꿔|변경해|리팩터링해|삭제해|지원하도록/;
+  const review = /\b(?:review|audit|code review|check (?:the )?diff)\b|리뷰|검토|코드 점검|pr 확인/;
+  const periodic =
+    /\b(?:monitor(?:ing)?|health ?check|status check|every (?:hour|day|morning|night|week)|daily|hourly|nightly|periodic(?:ally)?)\b|모니터링|정기|주기적|헬스체크|매일|매시간|매주/;
+  const summarize = /\b(?:summari[sz]e|summary|translate|changelog|explain)\b|요약|번역|문서화|설명해|주석/;
+  const plan = /\b(?:plan|design|architecture|compare|research|strategy|roadmap)\b|설계|계획|아키텍처|비교|리서치|조사|로드맵/;
+  const explore =
+    /\b(?:find|search|where|list|inspect|scan|grep|look (?:at|into)|read)\b|찾아|검색|탐색|어디에|구조 파악|파일 구조|파일 목록|로그 분석|읽어/;
+
+  if (hardDebug.test(p)) {
+    return { purpose: "deep-debug", confidence: 0.84, reason: "고난도 디버깅/대규모 리팩터링 → Claude 고정밀 추론 슬롯 배정" };
   }
-
-  if (
-    /(요약|정리|compress|summar|번역|문서화|readme|changelog|주석|설명해)/.test(p)
-  ) {
-    return {
-      purpose: "summarize",
-      confidence: 0.88,
-      reason: "요약/문서화 요청 → 로컬 무료 모델(Hermes)로 처리해 유료 토큰 100% 절감",
-    };
+  if (change.test(p)) {
+    return { purpose: "code", confidence: 0.82, reason: "코드 변경 요청(수정·구현·추가) → 표준 구현 슬롯 배정" };
   }
-
-  if (
-    /(모니터링|정기|헬스체크|점검|cron|매일|매시간|스케줄|status check)/.test(p)
-  ) {
-    return {
-      purpose: "monitor",
-      confidence: 0.85,
-      reason: "주기적 점검 요청 → 고정비 $0 Hermes 모니터링 슬롯 배정",
-    };
+  if (review.test(p)) {
+    return { purpose: "review", confidence: 0.82, reason: "리뷰/검증 요청 → 저비용 검증 슬롯 적합" };
   }
-
-  if (
-    /(리뷰|검토|review|검증|테스트 돌려|check diff|audit|pr 확인)/.test(p)
-  ) {
-    return {
-      purpose: "review",
-      confidence: 0.82,
-      reason: "리뷰/검증 요청 → AGY Flash 또는 Hermes 저비용 검증 슬롯 적합",
-    };
+  if (periodic.test(p)) {
+    return { purpose: "monitor", confidence: 0.85, reason: "주기적 점검 요청 → 고정비 $0 Hermes 모니터링 슬롯 배정" };
   }
-
-  if (
-    /(설계|계획|아키텍처|plan|design|비교|리서치|조사|strategy|로드맵)/.test(p) &&
-    !/(구현해|코드 작성|수정해)/.test(p)
-  ) {
-    return {
-      purpose: "plan",
-      confidence: 0.83,
-      reason: "설계/계획 요청 → Google Antigravity 독립 쿼터 풀(AGY Pro) 활용",
-    };
+  if (summarize.test(p)) {
+    return { purpose: "summarize", confidence: 0.88, reason: "요약/문서화 요청 → 로컬 무료 모델(Hermes)로 처리" };
   }
-
-  if (
-    /(버그|에러|크래시|race condition|deadlock|메모리 누수|원인 분석|deep debug|복잡한|리팩터링|아키텍처 개편)/.test(p)
-  ) {
-    return {
-      purpose: "deep-debug",
-      confidence: 0.84,
-      reason: "고난도 디버깅/대규모 리팩터링 → Claude 고정밀 추론 슬롯 배정",
-    };
+  if (plan.test(p)) {
+    return { purpose: "plan", confidence: 0.83, reason: "설계/계획 요청 → Google Antigravity 독립 쿼터 풀(AGY Pro) 활용" };
   }
-
-  return {
-    purpose: "code",
-    confidence: 0.75,
-    reason: "일반 코드 구현 요청 → 표준 구현 슬롯 배정",
-  };
+  if (explore.test(p)) {
+    return { purpose: "explore", confidence: 0.86, reason: "읽기 전용 탐색/분석 요청 → 로컬 모델(Hermes) 오프로딩 적합" };
+  }
+  return { purpose: "code", confidence: 0.75, reason: "일반 코드 구현 요청 → 표준 구현 슬롯 배정" };
 }
 
 export interface RouteDecision {
@@ -260,7 +233,7 @@ export class SmartRouter {
         : projectRole?.model || rule?.primaryModel || this.defaultModelForHarness(harness));
     let effort: EffortLevel =
       input.explicitEffort ?? projectRole?.effort ?? rule?.effort ?? "medium";
-    const maxBudgetUsd = projectRole?.maxBudgetUsd ?? rule?.maxBudgetUsd ?? 2.0;
+    const maxBudgetUsd = projectRole?.maxBudgetUsd ?? rule?.maxBudgetUsd ?? 0; // 0 = no cap
     let reason = projectRole
       ? `[프로젝트 역할: ${projectRole.name}] ${projectRole.description || `${harness}/${model} 배정`}`
       : classified.reason;

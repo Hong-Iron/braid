@@ -59,6 +59,21 @@ export function resolveStageSettings(
 const RAW_STAGE_HANDOFF_MAX_CHARS = 24_000;
 
 /** Passes the previous pipeline stage's output on unchanged (capped) when compression is off. */
+/**
+ * Headless runs cannot ask for approval, so outside Bypass a CLI auto-denies tools
+ * such as shell commands. Headless AGY used to end the turn on the first denial
+ * (benchmark T3: it tried `git show`, was denied, and wrote no review). Tell the
+ * agent up front to carry on without them.
+ */
+export function withHeadlessNote(systemAppend: string | null, permissionMode?: PermissionMode): string | null {
+  if (permissionMode === "bypass") return systemAppend;
+  const note =
+    "[Braid] This run is headless and cannot ask for approval, so shell commands and other tools that need it may be auto-denied. " +
+    "If one is denied, do not stop: continue with the context you were given and by reading files, and finish the task. " +
+    "Mention any command you could not run in your reply.";
+  return systemAppend ? `${systemAppend}\n\n${note}` : note;
+}
+
 export function buildRawStageHandoff(params: {
   fromHarness: HarnessId;
   toHarness: HarnessId;
@@ -614,7 +629,7 @@ export class ExecutionRunner {
         effort: opts.effort,
         permissionMode: opts.permissionMode,
         nativeSessionId,
-        systemAppend: opts.systemAppend,
+        systemAppend: withHeadlessNote(opts.systemAppend, opts.permissionMode),
         useWorktree: false, // handled explicitly above for unified diff visibility
         maxBudgetUsd: opts.maxBudgetUsd,
         mcpConfigPath,

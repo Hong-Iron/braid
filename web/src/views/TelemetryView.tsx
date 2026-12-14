@@ -44,7 +44,11 @@ export function TelemetryView() {
   const handleUpdateBudget = async (p: BudgetPolicy, dailyUsdLimit: number) => {
     await api(`/api/budgets/${p.scope}`, {
       method: "PUT",
-      body: JSON.stringify({ dailyUsdLimit }),
+      // A limit only does something with auto-downgrade on; Hermes is already the $0 target.
+      body: JSON.stringify({
+        dailyUsdLimit,
+        autoDowngrade: dailyUsdLimit > 0 && p.scope !== "hermes",
+      }),
     });
     await load();
   };
@@ -341,9 +345,10 @@ export function TelemetryView() {
                                 ? tr("Global", "전체")
                                 : HARNESS_META[b.scope as HarnessId]?.label ?? b.scope
                             }: ${tr("Daily USD limit", "일일 USD 한도")}`}
-                            defaultValue={b.dailyUsdLimit}
+                            defaultValue={b.dailyUsdLimit || ""}
+                            placeholder={tr("None", "없음")}
                             onBlur={(e) => {
-                              const v = Number(e.target.value);
+                              const v = Number(e.target.value || 0);
                               if (!Number.isNaN(v) && v !== b.dailyUsdLimit) {
                                 void handleUpdateBudget(b, v);
                               }
