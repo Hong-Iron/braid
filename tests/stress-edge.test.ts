@@ -1312,6 +1312,169 @@ echo '{"event":"result","result":{"status":"SUCCESS","response":"","denied_actio
   }
 });
 
+test("STRESS 15: A CLI's own usage/rate limit is detected from its real messages, posts a note with handoff targets, and Auto mode moves the turn to the next engine", async () => {
+  const { detectUsageLimit, isUsageLimitText } = await import("../server/adapters/limits.js");
+  const { ClaudeAdapter } = await import("../server/adapters/claude.js");
+
+  // Messages the CLIs really print (Claude Code transcripts; codex-rs error.rs; strings in the agy binary).
+  const limits: Array<[HarnessId, string]> = [
+    ["claude", "You've hit your session limit · resets 3:10pm (Asia/Seoul)"],
+    ["claude", "You've hit your 5-hour limit · resets 5:10am (Asia/Seoul)"],
+    ["claude", "You've hit your Fable limit · resets Dec 2 at 9am (Asia/Seoul). Switch to another model, or manage usage credits at https://claude.ai/settings/usage, to continue."],
+    ["claude", "Claude AI usage limit reached|1749924000"],
+    ["codex", "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 4:05 PM."],
+    ["codex", "Quota exceeded. Check your plan and billing details."],
+    ["codex", "exceeded retry limit, last status: 429 Too Many Requests"],
+    ["codex", "Your API key has reached its spend limit."],
+    ["agy", "You have exhausted your quota on this model."],
+    ["agy", "5-hour usage limit reached"],
+    ["agy", "googleapi: Error 429: RESOURCE_EXHAUSTED"],
+    ["hermes", "Error code: 429 - {'error': {'message': 'weekly usage limit exceeded', 'type': 'insufficient_quota'}}"],
+  ];
+  for (const [h, text] of limits) {
+    const hit = detectUsageLimit(h, text);
+    assert.ok(hit, `should detect: ${text}`);
+    assert.equal(hit!.harness, h);
+  }
+  assert.equal(detectUsageLimit("claude", limits[0][1])?.resetsHint, "3:10pm (Asia/Seoul)");
+  assert.equal(detectUsageLimit("claude", limits[2][1])?.resetsHint, "Dec 2 at 9am (Asia/Seoul)");
+  assert.equal(detectUsageLimit("codex", limits[4][1])?.resetsHint, "4:05 PM");
+  // Other failures are not limits, and no-error turns are never read.
+  for (const text of [
+    "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.",
+    "Not logged in · Please run /login",
+    "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+    "model pro is not recognized",
+    "claude exited with code 1",
+  ]) {
+    assert.equal(isUsageLimitText(text), false, `not a limit: ${text}`);
+  }
+  assert.equal(detectUsageLimit("claude", ""), null);
+  assert.equal(detectUsageLimit("claude", undefined), null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-limit-"));
+  const binDir = path.join(dir, "bin");
+  fs.mkdirSync(binDir);
+  const codexLog = path.join(dir, "codex-stdin.log");
+  const limitText = "You've hit your session limit · resets 3:10pm (Asia/Seoul)";
+  // Claude Code at its limit: a synthetic assistant message flagged error:"rate_limit", then an error result.
+  const writeClaude = (mode: "limit" | "flag-only" | "talks-about-limits") =>
+    fs.writeFileSync(
+      path.join(binDir, "claude"),
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.0 (Claude Code)"; exit 0; fi
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"cs-1","model":"claude-sonnet-5-5"}'
+${
+  mode === "talks-about-limits"
+    ? `echo '{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"Your API returns 429 Too Many Requests when the rate limit exceeded; add backoff."}]},"session_id":"cs-1"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"cs-1"}'
+exit 0`
+    : `echo '{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"${limitText.replace(/'/g, "'\\''")}"}]},"error":"rate_limit","session_id":"cs-1"}'
+${mode === "limit" ? `echo '{"type":"result","subtype":"success","is_error":true,"result":"${limitText.replace(/'/g, "'\\''")}","session_id":"cs-1"}'
+exit 1` : "exit 0"}`
+}
+`,
+      { mode: 0o755 }
+    );
+  fs.writeFileSync(
+    path.join(binDir, "codex"),
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.60.0"; exit 0; fi
+cat >> "${codexLog}"
+echo '{"type":"thread.started","thread_id":"cx-1"}'
+echo '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"continued on codex"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":4}}'
+`,
+    { mode: 0o755 }
+  );
+
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${binDir}${path.delimiter}${oldPath ?? ""}`;
+  const dataDir = makeTempDir();
+  const { server, db, runner } = createBraidServer({ dataDir, startScheduler: false });
+  try {
+    // Adapter level: the flag alone is enough, and a reply that merely talks about limits is not one.
+    const runClaude = () =>
+      new ClaudeAdapter().run({ prompt: "hi", cwd: dir, onEvent: () => undefined } as Parameters<InstanceType<typeof ClaudeAdapter>["run"]>[0]);
+    writeClaude("flag-only");
+    const flagged = await runClaude();
+    assert.equal(flagged.usageLimit?.harness, "claude");
+    assert.equal(flagged.error, limitText);
+    assert.equal(flagged.model, "claude-sonnet-5-5", "the synthetic limit message does not rename the model");
+    writeClaude("talks-about-limits");
+    const normal = await runClaude();
+    assert.equal(normal.usageLimit, null);
+    assert.equal(normal.error, undefined);
+
+    // Runner, engine chosen by hand: the turn fails, a note offers the other installed engines.
+    writeClaude("limit");
+    const proj = db.createProject({ name: "limit-test", path: dir });
+    const t1 = db.createThread({ projectId: proj.id, title: "manual", activeHarness: "claude", useWorktree: false });
+    await runner.sendThreadMessage({ threadId: t1.id, prompt: "refactor the parser", harness: "claude", useHermesHandoffCompressor: false });
+    let msgs = db.listMessages(t1.id);
+    const failed = msgs.find((m) => m.role === "assistant");
+    assert.equal(failed?.status, "error");
+    const note = msgs.find((m) => m.role === "system" && m.notice?.kind === "usage_limit");
+    assert.ok(note, "a usage-limit note is posted");
+    assert.equal(note!.notice!.harness, "claude");
+    assert.equal(note!.notice!.resetsHint, "3:10pm (Asia/Seoul)");
+    assert.equal(note!.notice!.autoSwitchedTo, null);
+    assert.ok(note!.notice!.targets.includes("codex"));
+    assert.ok(!note!.notice!.targets.includes("claude"));
+    assert.match(note!.content, /Claude hit its usage limit/);
+    assert.equal(fs.existsSync(codexLog), false, "a hand-picked engine is not switched without the user");
+
+    // One click: the thread's context goes to Codex and the same request runs there, not posted twice.
+    await runner.continueOnHarness({ threadId: t1.id, harness: "codex", useHermesHandoffCompressor: false });
+    msgs = db.listMessages(t1.id);
+    assert.equal(msgs.filter((m) => m.role === "user").length, 1);
+    assert.ok(msgs.some((m) => m.role === "handoff" && m.harness === "codex"));
+    const last = msgs.filter((m) => m.role === "assistant").at(-1);
+    assert.equal(last?.harness, "codex");
+    assert.equal(last?.content, "continued on codex");
+    const codexInput = fs.readFileSync(codexLog, "utf8");
+    assert.match(codexInput, /refactor the parser/);
+    assert.equal(db.getThread(t1.id)?.activeHarness, "codex");
+
+    // HTTP: the continue endpoint validates its input.
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const bad = await fetch(`${base}/api/threads/${t1.id}/continue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetHarness: "gpt" }),
+    });
+    assert.equal(bad.status, 400);
+
+    // Auto mode: the limit moves the turn to the next installed engine by itself, and says so.
+    fs.rmSync(codexLog, { force: true });
+    const rule = db.listRoutingRules().find((r) => r.purpose === "code")!;
+    db.upsertRoutingRule({ ...rule, primaryHarness: "claude", primaryModel: "sonnet", updatedAt: Date.now() });
+    const t2 = db.createThread({ projectId: proj.id, title: "auto", activeHarness: "claude", useWorktree: false });
+    await runner.sendThreadMessage({
+      threadId: t2.id,
+      prompt: "implement the parser",
+      harness: "auto",
+      purpose: "code",
+      useHermesHandoffCompressor: false,
+    });
+    msgs = db.listMessages(t2.id);
+    const autoNote = msgs.find((m) => m.role === "system" && m.notice?.kind === "usage_limit");
+    assert.equal(autoNote?.notice?.autoSwitchedTo, "codex");
+    assert.match(autoNote!.content, /Auto mode: continuing on \*\*Codex\*\*/);
+    const replies = msgs.filter((m) => m.role === "assistant");
+    assert.deepEqual(replies.map((m) => [m.harness, m.status]), [["claude", "error"], ["codex", "done"]]);
+    assert.match(fs.readFileSync(codexLog, "utf8"), /implement the parser/);
+    assert.equal(runner.isRunning(t2.id), false);
+  } finally {
+    process.env.PATH = oldPath;
+    await new Promise<void>((resolve) => (server.listening ? server.close(() => resolve()) : resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("STRESS 16: cost caps are opt-in; old default caps are cleared once, user values kept; a budget stop says so", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-caps-"));

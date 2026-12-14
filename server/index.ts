@@ -703,6 +703,45 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
       });
   });
 
+  // After a usage limit: hand the thread to another engine and re-run its last request there.
+  app.post("/api/threads/:id/continue", (req, res) => {
+    const threadId = req.params.id;
+    const target = String(req.body?.targetHarness ?? "");
+    if (!VALID_HARNESSES.has(target as HarnessId)) {
+      res.status(400).json({ error: "유효한 targetHarness(hermes, agy, claude, codex)가 필요합니다." });
+      return;
+    }
+    const thread = db.getThread(threadId);
+    if (!thread) {
+      res.status(404).json({ error: "Thread not found" });
+      return;
+    }
+    if (runner.isRunning(threadId)) {
+      res.status(409).json({ error: "이 스레드에서 이미 에이전트가 실행 중입니다." });
+      return;
+    }
+    if (!db.listMessages(threadId).some((m) => m.role === "user")) {
+      res.status(400).json({ error: "이어서 실행할 요청이 없습니다." });
+      return;
+    }
+    res.status(202).json({ accepted: true, threadId });
+    runner
+      .continueOnHarness({
+        threadId,
+        harness: target as HarnessId,
+        model: typeof req.body?.targetModel === "string" && req.body.targetModel ? req.body.targetModel : undefined,
+        useHermesHandoffCompressor: req.body?.useHermesCompressor !== false,
+      })
+      .catch((err) => {
+        broadcast({
+          type: "error",
+          threadId,
+          error: err instanceof Error ? err.message : String(err),
+          timestamp: Date.now(),
+        });
+      });
+  });
+
   app.post("/api/threads/:id/handoff", async (req, res) => {
     try {
       const thread = db.getThread(req.params.id);

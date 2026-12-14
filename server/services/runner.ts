@@ -4,6 +4,7 @@ import type {
   EffortLevel,
   HandoffMetadata,
   HarnessId,
+  MessageNotice,
   PipelinePreset,
   PipelineStage,
   Project,
@@ -22,9 +23,17 @@ import { GraphifyService } from "./graphify.js";
 import { SkillHubService } from "./skills.js";
 import { KnowledgeJournalService } from "./knowledge.js";
 import { execQuick, resolveBinary } from "../adapters/base.js";
+import { detectUsageLimit, type UsageLimitHit } from "../adapters/limits.js";
 import { computeNextRunForSchedule } from "./scheduler.js";
 
 export type EventBroadcaster = (event: StreamEvent) => void;
+
+const HARNESS_LABELS: Record<HarnessId, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  agy: "AGY",
+  hermes: "Hermes",
+};
 
 /** Settings a pipeline stage runs with: its linked role's current ones, else its own. */
 export function resolveStageSettings(
@@ -247,12 +256,140 @@ export class ExecutionRunner {
       });
     }
 
+    return this.routeAndRun({
+      threadId: thread.id,
+      prompt: trimmed,
+      harness: params.harness ?? thread.activeHarness,
+      model: params.model,
+      effort: params.effort,
+      purpose: params.purpose,
+      permissionMode: params.permissionMode,
+      useHermesHandoffCompressor: params.useHermesHandoffCompressor,
+    });
+  }
+
+  /**
+   * Re-runs the thread's last request on another engine, with the thread's context handed over.
+   * Used by the buttons on a usage-limit note: the request is not posted again.
+   */
+  async continueOnHarness(params: {
+    threadId: string;
+    harness: HarnessId;
+    model?: string;
+    permissionMode?: PermissionMode;
+    useHermesHandoffCompressor?: boolean;
+  }): Promise<{ messageId: string; runId?: string }> {
+    const thread = this.db.getThread(params.threadId);
+    if (!thread) throw new Error(`Thread not found: ${params.threadId}`);
+    if (this.isRunning(thread.id)) {
+      throw new Error("이 스레드에서 이미 에이전트가 실행 중입니다. 중단 후 다시 시도하세요.");
+    }
+    const lastUser = [...this.db.listMessages(thread.id)].reverse().find((m) => m.role === "user");
+    if (!lastUser) throw new Error("이어서 실행할 요청이 없습니다.");
+    return this.routeAndRun({
+      threadId: thread.id,
+      prompt: lastUser.content,
+      harness: params.harness,
+      model: params.model,
+      permissionMode: params.permissionMode,
+      useHermesHandoffCompressor: params.useHermesHandoffCompressor,
+    });
+  }
+
+  /** Engines to offer after `limited` hit its limit: installed, not tried yet, in a fixed order. */
+  private async handoffTargets(exclude: HarnessId[]): Promise<HarnessId[]> {
+    const order: HarnessId[] = ["claude", "codex", "agy", "hermes"];
+    const out: HarnessId[] = [];
+    for (const h of order) {
+      if (exclude.includes(h)) continue;
+      if (await this.adapters.isInstalled(h)) out.push(h);
+    }
+    return out;
+  }
+
+  /** Posts the "engine hit its usage limit" note, with the engines the thread can continue on. */
+  private async noteUsageLimit(
+    threadId: string,
+    limit: UsageLimitHit,
+    opts: { tried?: HarnessId[]; autoSwitchTo?: HarnessId | null } = {}
+  ): Promise<HarnessId[]> {
+    const targets = await this.handoffTargets([...(opts.tried ?? []), limit.harness]);
+    const name = HARNESS_LABELS[limit.harness];
+    const resets = limit.resetsHint ? ` It resets ${limit.resetsHint}.` : "";
+    // The CLI's own words are already in the failed reply above, so the note does not repeat them.
+    const lines = [`⛔ **${name} hit its usage limit.**${resets}`];
+    if (opts.autoSwitchTo) {
+      lines.push(
+        `Auto mode: continuing on **${HARNESS_LABELS[opts.autoSwitchTo]}** with this thread's context.`
+      );
+    } else if (targets.length) {
+      lines.push("Continue on another engine; the thread's context goes with it.");
+    } else {
+      lines.push("No other engine is installed to continue on. Wait for the limit to reset, or install another CLI.");
+    }
+    const notice: MessageNotice = {
+      kind: "usage_limit",
+      harness: limit.harness,
+      ...(limit.resetsHint ? { resetsHint: limit.resetsHint } : {}),
+      targets,
+      autoSwitchedTo: opts.autoSwitchTo ?? null,
+    };
+    const msg = this.db.createMessage({
+      threadId,
+      role: "system",
+      harness: limit.harness,
+      model: null,
+      content: lines.join("\n\n"),
+      thinking: null,
+      toolCalls: [],
+      handoffMeta: null,
+      notice,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      costUsd: 0,
+      durationMs: 0,
+      status: "done",
+    });
+    this.broadcast({
+      type: "system_note",
+      threadId,
+      messageId: msg.id,
+      harness: limit.harness,
+      text: msg.content,
+      timestamp: Date.now(),
+    });
+    return targets;
+  }
+
+  /** Routes one request, hands the context over if the engine changes, and runs the turn. */
+  private async routeAndRun(params: {
+    threadId: string;
+    prompt: string;
+    harness: HarnessId | "auto";
+    model?: string;
+    effort?: EffortLevel;
+    purpose?: TaskPurpose;
+    permissionMode?: PermissionMode;
+    useHermesHandoffCompressor?: boolean;
+    /** Auto mode: the user asked for "auto", so a usage limit moves the turn on by itself. */
+    autoMode?: boolean;
+    /** Engines that already hit their limit on this request. */
+    tried?: HarnessId[];
+  }): Promise<{ messageId: string; runId?: string }> {
+    const thread = this.db.getThread(params.threadId);
+    if (!thread) throw new Error(`Thread not found: ${params.threadId}`);
+    const project = this.db.getProject(thread.projectId);
+    if (!project) throw new Error(`Project not found: ${thread.projectId}`);
+    const trimmed = params.prompt;
+    const autoMode = params.autoMode ?? params.harness === "auto";
+
     // Resolve smart route (project-scoped roles override global rules automatically)
     const route = await this.router.resolveRoute({
       prompt: trimmed,
       projectId: project.id,
       explicitPurpose: params.purpose,
-      explicitHarness: params.harness ?? thread.activeHarness,
+      explicitHarness: params.harness,
       explicitModel: params.model,
       explicitEffort: params.effort ?? thread.effort,
     });
@@ -339,7 +476,7 @@ export class ExecutionRunner {
         ? `서브 세션: ${thread.subagentRole || "워커"}`
         : "메인 스레드";
 
-    return this.executeSingleTurn({
+    const turn = await this.executeSingleTurn({
       threadId: thread.id,
       projectId: project.id,
       cwd: thread.worktreePath || project.path,
@@ -354,7 +491,25 @@ export class ExecutionRunner {
       useWorktree: thread.useWorktree && !thread.worktreePath,
       routeReason: route.reason,
       agentRole,
+      deferLimitNote: true,
     });
+
+    if (turn.usageLimit) {
+      const tried = [...(params.tried ?? []), route.harness];
+      const targets = await this.handoffTargets(tried);
+      const next = autoMode ? targets[0] : undefined;
+      await this.noteUsageLimit(thread.id, turn.usageLimit, { tried, autoSwitchTo: next ?? null });
+      if (next) {
+        return this.routeAndRun({
+          ...params,
+          harness: next,
+          model: undefined,
+          autoMode: true,
+          tried,
+        });
+      }
+    }
+    return turn;
   }
 
   private async executeSingleTurn(opts: {
@@ -374,7 +529,15 @@ export class ExecutionRunner {
     scheduleId?: string | null;
     routeReason?: string;
     agentRole?: string;
-  }): Promise<{ messageId: string; runId: string; text: string; exitCode: number }> {
+    /** The caller posts the usage-limit note itself (it may switch engines first). */
+    deferLimitNote?: boolean;
+  }): Promise<{
+    messageId: string;
+    runId: string;
+    text: string;
+    exitCode: number;
+    usageLimit?: UsageLimitHit | null;
+  }> {
     const controller = new AbortController();
     this.activeControllers.set(opts.threadId, controller);
 
@@ -625,7 +788,21 @@ export class ExecutionRunner {
         timestamp: Date.now(),
       });
 
-      return { messageId: assistantMsg.id, runId: run.id, text: displayFinalText, exitCode: res.exitCode };
+      const usageLimit =
+        status === "error"
+          ? res.usageLimit ?? detectUsageLimit(opts.harness, res.error)
+          : null;
+      if (usageLimit && !opts.deferLimitNote) {
+        await this.noteUsageLimit(opts.threadId, usageLimit);
+      }
+
+      return {
+        messageId: assistantMsg.id,
+        runId: run.id,
+        text: displayFinalText,
+        exitCode: res.exitCode,
+        usageLimit,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (this.knowledge) {

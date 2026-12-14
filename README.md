@@ -37,7 +37,8 @@ flowchart LR
 - Click another engine in the thread header (or pick it in the composer). Braid builds a handoff packet from the thread: the goal, a distilled recent history, the previous agent's last reply in full, the files touched, and the uncommitted diff. The next CLI starts from that packet instead of a blank session.
 - The packet is made deterministically by default. A local Hermes model can compress long threads further, at no API cost.
 - Pipelines do the same between stages (for example plan with one engine, code with another).
-- **What it does not do yet:** Braid does not detect a CLI hitting its own usage limit. You switch with one click. In Auto mode, daily budget limits you set in Braid can switch engines for you, and a missing CLI falls back to an installed one. Both leave a note in the thread.
+- **When a CLI hits its usage limit:** if a turn ends because the CLI ran into its own usage, quota or rate limit (Claude's session/5-hour/weekly limits, Codex's usage limit and quota errors, AGY's quota errors), Braid marks the turn and posts a note with one button per other installed engine. A click hands the thread's context to that engine and re-runs the same request there. In Auto mode Braid does this by itself and says so in the thread. Daily budget limits you set in Braid, and a missing CLI, also switch engines in Auto mode and leave a note.
+- **What it does not do yet:** it only reacts once a turn has failed on the limit; it does not read how much quota is left and switch beforehand. Limits are recognised from the messages each CLI prints, so a CLI that changes its wording can slip through until Braid is updated.
 
 **About benchmarks:** earlier versions of this README showed savings figures (-91% cost and others). Most of those rested on assumptions in the benchmark script, so they have been removed until real tasks are measured with and without Braid. See [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
@@ -113,7 +114,7 @@ The script downloads `Braid-app-<version>-darwin-arm64.zip` from the [latest rel
 
 > The app is ad hoc signed, not notarized. Installed with the script it opens normally. If you download the zip in a browser instead, macOS will say it can't verify the developer: right-click Braid.app › Open once, or run `xattr -dr com.apple.quarantine Braid.app`.
 
-**Windows / Linux:** download `Braid-app-<version>-win32-x64.zip` or `Braid-app-<version>-linux-x64.tar.gz` from the releases page, extract it, and run `Braid.exe` or `braid`.
+**Windows / Linux:** download `Braid-app-<version>-win32-x64.zip`, `Braid-app-<version>-linux-x64.tar.gz` or `Braid-app-<version>-linux-arm64.tar.gz` from the releases page, extract it, and run `Braid.exe` or `braid`.
 
 Data lives in `~/.braid/data` (override with `BRAID_DATA_DIR`). The app also works as the stdio MCP bridge: CLIs launch it with the `mcp-bridge` argument and no window opens.
 
@@ -133,7 +134,7 @@ braid --version
 ### Requirements
 
 - One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid detects installed harnesses and falls back gracefully).
-- Release builds exist for macOS on Apple Silicon, Linux x64 and Windows x64. On Intel Macs and Linux ARM, run from source.
+- Release builds exist for macOS on Apple Silicon, Linux x64, Linux arm64 (from the release after v0.4.0) and Windows x64. On Intel Macs, run from source.
 - Linux: the `braid` binary needs `libatomic1`, which minimal images (Docker, cloud VMs) may lack: `sudo apt-get install libatomic1`.
 - From source only: **Node.js 22.13+** (uses the built-in `node:sqlite` module without flags).
 
@@ -156,7 +157,7 @@ npm run build:exe        # -> release/braid-<version>-<platform>-<arch> (command
 sh scripts/package-exe.sh  # -> .tar.gz + .sha256, as attached to releases
 ```
 
-This needs a Node 25.5+ binary built with single-executable support. Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case. Publishing a GitHub release runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and attaches the desktop app and the command-line version for macOS (arm64), Linux (x64) and Windows (x64).
+This needs a Node 25.5+ binary built with single-executable support. Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case. Publishing a GitHub release runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and attaches the desktop app and the command-line version for macOS (arm64), Linux (x64 and arm64) and Windows (x64).
 
 ### Adding projects
 
