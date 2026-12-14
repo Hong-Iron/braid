@@ -949,7 +949,7 @@ export function createBraidServer(opts?: { dataDir?: string; startScheduler?: bo
       db.upsertBudgetPolicy({
         ...cur,
         dailyTokenLimit: Math.round(
-          clampFiniteNumber(body.dailyTokenLimit, cur.dailyTokenLimit, 1_000, 10_000_000_000)
+          clampFiniteNumber(body.dailyTokenLimit, cur.dailyTokenLimit, 0, 10_000_000_000)
         ),
         dailyUsdLimit: clampFiniteNumber(body.dailyUsdLimit, cur.dailyUsdLimit, 0, 100_000),
         warnThresholdPct: Math.round(

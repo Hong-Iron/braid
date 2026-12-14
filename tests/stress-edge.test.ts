@@ -6,6 +6,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import fc from "fast-check";
 import { createBraidServer } from "../server/index.js";
+import { OrchestratorDB } from "../server/db.js";
 import { estimateCostUsd, classifyPromptPurpose, estimateTextTokens } from "../server/services/router.js";
 import {
   computeNextCronRun,
@@ -554,7 +555,7 @@ test("STRESS 7: Round-2 boundary & security hardening (file-as-project, skill sl
       dailyUsdLimit: number;
       warnThresholdPct: number;
     };
-    assert.equal(budget.dailyTokenLimit, 1_000);
+    assert.equal(budget.dailyTokenLimit, 0); // clamped to 0, which means "no limit"
     assert.ok(Number.isFinite(budget.dailyUsdLimit) && budget.dailyUsdLimit >= 0);
     assert.equal(budget.warnThresholdPct, 100);
 
@@ -1305,6 +1306,78 @@ echo '{"event":"result","result":{"status":"SUCCESS","response":"","denied_actio
     } as Parameters<InstanceType<typeof AgyAdapter>["run"]>[0]);
     assert.equal(partial.error, undefined);
     assert.match(partial.text, /Bash/);
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("STRESS 16: cost caps are opt-in; old default caps are cleared once, user values kept; a budget stop says so", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-caps-"));
+  try {
+    const fresh = new OrchestratorDB(dataDir);
+    assert.ok(fresh.listRoutingRules().every((r) => r.maxBudgetUsd === 0), "no per-run caps on a new install");
+    assert.ok(
+      fresh.listBudgetPolicies().every((p) => p.dailyUsdLimit === 0 && p.dailyTokenLimit === 0 && !p.autoDowngrade),
+      "no daily limits or auto-downgrade on a new install"
+    );
+    const proj = fresh.listProjects()[0] ?? fresh.createProject({ name: "caps", path: dataDir });
+    assert.ok(fresh.listProjectRoles(proj.id).every((r) => r.maxBudgetUsd === 0), "no caps on starter roles");
+
+    // Turn it into a database written by an older version: old defaults, plus two values the user changed.
+    const raw = new DatabaseSync(path.join(dataDir, "braid.db"));
+    raw.exec(`
+      UPDATE routing_rules SET max_budget_usd = 0.1 WHERE purpose = 'monitor';
+      UPDATE routing_rules SET max_budget_usd = 3.0 WHERE purpose = 'code';
+      UPDATE project_roles SET max_budget_usd = 2.5 WHERE slug = 'engineer';
+      UPDATE budget_policies SET daily_token_limit = 2000000, daily_usd_limit = 15, auto_downgrade = 1 WHERE scope = 'global';
+      UPDATE budget_policies SET daily_token_limit = 500000, daily_usd_limit = 20, auto_downgrade = 1 WHERE scope = 'claude';
+      PRAGMA user_version = 0;
+    `);
+    raw.close();
+
+    const upgraded = new OrchestratorDB(dataDir);
+    const rule = (p: string) => upgraded.listRoutingRules().find((r) => r.purpose === p)!;
+    assert.equal(rule("monitor").maxBudgetUsd, 0, "old default cap cleared");
+    assert.equal(rule("code").maxBudgetUsd, 3.0, "user-set cap kept");
+    const engineer = upgraded.listProjectRoles(proj.id).find((r) => r.slug === "engineer")!;
+    assert.equal(engineer.maxBudgetUsd, 0, "old default role cap cleared");
+    const pol = (s: string) => upgraded.listBudgetPolicies().find((p) => p.scope === s)!;
+    assert.equal(pol("global").dailyUsdLimit, 0);
+    assert.equal(pol("global").autoDowngrade, false);
+    assert.equal(pol("claude").dailyUsdLimit, 20, "user-set daily limit kept");
+    assert.equal(pol("claude").autoDowngrade, true);
+
+    // Runs once: a cap the user sets later is not cleared on the next start.
+    const raw2 = new DatabaseSync(path.join(dataDir, "braid.db"));
+    raw2.exec("UPDATE routing_rules SET max_budget_usd = 0.1 WHERE purpose = 'monitor';");
+    raw2.close();
+    assert.equal(new OrchestratorDB(dataDir).listRoutingRules().find((r) => r.purpose === "monitor")!.maxBudgetUsd, 0.1);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+
+  // A Claude run stopped by --max-budget-usd names the cap instead of a generic error.
+  const { ClaudeAdapter } = await import("../server/adapters/claude.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-claude-cap-"));
+  fs.writeFileSync(
+    path.join(dir, "claude"),
+    `#!/bin/sh
+echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":0.116,"session_id":"s1"}'
+`,
+    { mode: 0o755 }
+  );
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`;
+  try {
+    const res = await new ClaudeAdapter().run({
+      prompt: "fix it",
+      cwd: dir,
+      maxBudgetUsd: 0.1,
+      onEvent: () => {},
+    } as Parameters<InstanceType<typeof ClaudeAdapter>["run"]>[0]);
+    assert.match(res.error ?? "", /비용 상한\(\$0\.1\)/);
   } finally {
     process.env.PATH = oldPath;
     fs.rmSync(dir, { recursive: true, force: true });

@@ -47,7 +47,7 @@ function emptyDraft(harnesses: HarnessStatus[]): RoleDraft {
     effort: "medium",
     fallbackHarness: "agy",
     fallbackModel: pickDefaultModelForHarness("agy", harnesses),
-    maxBudgetUsd: 1.5,
+    maxBudgetUsd: 0,
     systemPrompt: "",
   };
 }
@@ -373,8 +373,9 @@ export function ProjectRolesEditor({
                 type="number"
                 step="0.25"
                 min="0"
-                value={draft.maxBudgetUsd}
-                onChange={(e) => setDraft({ ...draft, maxBudgetUsd: Number(e.target.value) })}
+                value={draft.maxBudgetUsd || ""}
+                placeholder={tr("None", "없음")}
+                onChange={(e) => setDraft({ ...draft, maxBudgetUsd: Number(e.target.value || 0) })}
                 className="surface-input h-9 w-full px-2.5 text-right font-mono"
               />
             </div>
@@ -510,7 +511,9 @@ export function ProjectRolesEditor({
                       {tr("fallback", "폴백")} {fb.short}:{role.fallbackModel || "-"}
                     </span>
                     <span className="ml-auto text-ink-2">
-                      {tr("cap", "한도")} {formatUsdFixed(role.maxBudgetUsd)}
+                      {role.maxBudgetUsd > 0
+                        ? `${tr("cap", "한도")} ${formatUsdFixed(role.maxBudgetUsd)}`
+                        : tr("no cap", "한도 없음")}
                     </span>
                   </div>
 

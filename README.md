@@ -34,7 +34,7 @@ flowchart LR
 
 ## How the handoff works
 
-- Click another engine in the thread header (or pick it in the composer). Braid builds a handoff packet from the thread: the goal, a distilled recent history, the files touched and a summary of the diff. The next CLI starts from that packet instead of a blank session.
+- Click another engine in the thread header (or pick it in the composer). Braid builds a handoff packet from the thread: the goal, a distilled recent history, the previous agent's last reply in full, the files touched, and the uncommitted diff. The next CLI starts from that packet instead of a blank session.
 - The packet is made deterministically by default. A local Hermes model can compress long threads further, at no API cost.
 - Pipelines do the same between stages (for example plan with one engine, code with another).
 - **What it does not do yet:** Braid does not detect a CLI hitting its own usage limit. You switch with one click. In Auto mode, daily budget limits you set in Braid can switch engines for you, and a missing CLI falls back to an installed one. Both leave a note in the thread.
@@ -58,7 +58,7 @@ flowchart LR
   - `codex exec --json` / `codex exec resume <thread_id> --json`
   - Live model discovery directly from each CLI's local config (`~/.claude/settings.json`, `~/.hermes/config.yaml`, `~/.codex/config.toml`, and live `agy` catalog) with searchable dropdowns.
 - **Zero-Waste Cross-Harness Handoff (`/handoff`)**
-  - Seamlessly switch any active thread between `Hermes ↔ AGY ↔ Claude ↔ Codex` with a deterministic handoff packet (goal, recent history, touched files, diff summary), optionally compressed by a local Hermes model.
+  - Seamlessly switch any active thread between `Hermes ↔ AGY ↔ Claude ↔ Codex` with a deterministic handoff packet (goal, recent history, the last reply in full, touched files, the uncommitted diff), optionally compressed by a local Hermes model.
 - **Rolling 5-Hour Quota Window Renewal & Multi-Target Scheduler**
   - Automatically fires ultra-low-token pings (`haiku` / `flash` / `codex-mini-latest`) every `N` minutes (default `302 min = 5h 2m`) strictly inside your configured active hours (e.g. `07:00–23:00`), plus cron & one-shot delivery to Harnesses, Threads, Native Sessions, Telegram/Discord/Slack (`hermes send`), and HTTP Webhooks.
   - Always-visible sidebar HUD tracking remaining **5-hour** & **weekly** quotas across all 4 engines.

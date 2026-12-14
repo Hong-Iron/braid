@@ -13,6 +13,25 @@ import { inspectProjectGit } from "./git.js";
  * Structured Handoff Packet, optionally using Hermes local LLM ($0) for semantic
  * distillation with instant deterministic fallback.
  */
+const GOAL_CHARS = 4_000;
+const LAST_REPLY_CHARS = 12_000;
+const DIFF_CHARS = 6_000;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n…(truncated, ${text.length - max} more characters)` : text;
+}
+
+function findLastReply(messages: ThreadMessage[]): ThreadMessage | undefined {
+  return [...messages].reverse().find((m) => m.role === "assistant" && m.content.trim().length > 0);
+}
+
+function lastReplySection(messages: ThreadMessage[]): string {
+  const m = findLastReply(messages);
+  return m
+    ? `\n### Last Reply from ${m.harness ?? "the previous agent"} (full)\n${clip(m.content.trim(), LAST_REPLY_CHARS)}`
+    : "";
+}
+
 export class HandoffService {
   constructor(
     private readonly db: OrchestratorDB,
@@ -54,6 +73,7 @@ export class HandoffService {
       messages,
       changedFiles: git.changedFiles.map((f) => `${f.status} ${f.file}`),
       diffStat: git.diffStat,
+      diffPreview: git.diffPreview,
       sharedMem: sharedMem.map((m) => `- ${m.key}: ${m.value.slice(0, 180)}`),
       extraInstruction: params.extraInstruction,
     });
@@ -98,6 +118,8 @@ export class HandoffService {
           finalPacket = [
             `[BRAID HANDOFF: ${params.fromHarness.toUpperCase()} -> ${params.toHarness.toUpperCase()} | Compressed by Hermes Local ($0)]`,
             res.text.trim(),
+            // The summary can drop details the next agent needs; keep the last reply whole.
+            lastReplySection(messages),
             git.changedFiles.length > 0
               ? `\n### Active Working Tree Files\n${git.changedFiles.slice(0, 20).map((f) => `- \`${f.status}\` ${f.file}`).join("\n")}`
               : "",
@@ -155,6 +177,7 @@ export class HandoffService {
     messages: ThreadMessage[];
     changedFiles: string[];
     diffStat: string;
+    diffPreview?: string;
     sharedMem: string[];
     extraInstruction?: string;
   }): string {
@@ -162,15 +185,23 @@ export class HandoffService {
       .filter((m) => m.role === "user" || m.role === "assistant")
       .slice(-6);
 
+    // The first request usually carries the whole task, so keep it (up to ~1k tokens).
     const goal =
       input.sharedContext?.goal ||
-      input.messages.find((m) => m.role === "user")?.content.slice(0, 280) ||
+      clip(input.messages.find((m) => m.role === "user")?.content ?? "", GOAL_CHARS) ||
       "(No explicit goal recorded)";
+
+    // The previous agent's last reply is what the next one continues from: keep it whole
+    // (up to ~3.7k tokens). Cutting it to a few hundred characters lost review findings.
+    const lastReply = findLastReply(input.messages);
 
     const recentHighlights = recent
       .map((m) => {
         const who = m.role === "user" ? "User" : `${m.harness ?? "assistant"}`;
-        const body = m.content.replace(/\s+/g, " ").trim().slice(0, 360);
+        const body =
+          m === lastReply
+            ? "(full text in Last Reply below)"
+            : m.content.replace(/\s+/g, " ").trim().slice(0, 360);
         const tools =
           m.toolCalls.length > 0
             ? ` [tools: ${Array.from(new Set(m.toolCalls.map((t) => t.name))).slice(0, 5).join(", ")}]`
@@ -187,10 +218,15 @@ export class HandoffService {
         ? `\n### Locked Decisions\n${input.sharedContext.decisions.map((d) => `- ${d}`).join("\n")}`
         : "",
       recentHighlights ? `\n### Recent Context (Distilled)\n${recentHighlights}` : "",
+      lastReplySection(input.messages),
       input.changedFiles.length
         ? `\n### Modified Files\n${input.changedFiles.slice(0, 20).map((f) => `- ${f}`).join("\n")}`
         : "",
       input.diffStat ? `\n### Git Diff Summary\n\`\`\`\n${input.diffStat.slice(0, 800)}\n\`\`\`` : "",
+      // The diff itself, so the next agent can review or continue without running git.
+      input.diffPreview?.trim()
+        ? `\n### Uncommitted Diff\n\`\`\`diff\n${clip(input.diffPreview.trim(), DIFF_CHARS)}\n\`\`\``
+        : "",
       input.sharedMem.length
         ? `\n### Shared Project Memory\n${input.sharedMem.join("\n")}`
         : "",
