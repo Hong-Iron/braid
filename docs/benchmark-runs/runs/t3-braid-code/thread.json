@@ -1,0 +1,192 @@
+{
+  "thread": {
+    "id": "thr_97983ac1cc488155",
+    "projectId": "proj_b4d38eaf2f6184ff",
+    "parentThreadId": null,
+    "subagentRole": null,
+    "mergedIntoParentAt": null,
+    "title": "t3-braid-code",
+    "activeHarness": "agy",
+    "activeModel": "pro",
+    "effort": "medium",
+    "permissionMode": "acceptEdits",
+    "useWorktree": false,
+    "worktreePath": null,
+    "claudeSessionId": "ee1afc79-d2d0-4f85-b08a-77199732953d",
+    "hermesSessionId": null,
+    "agyConversationId": "612b6a13-bbde-4c5d-b4e4-8e1e441390c7",
+    "codexThreadId": null,
+    "sharedContext": {
+      "goal": "Review request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it.\n\nStep 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write ",
+      "decisions": [],
+      "touchedFiles": [],
+      "openQuestions": [],
+      "compressedSummary": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nReview request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it.\n\nStep 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write \n\n### Recent Context (Distilled)\n- **User**: Review request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it. Step 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write the review yet and do not edit any files.\n- **claude** [tools: Bash]: I've read the diff for `3df930e` and the code around it. It changes 3 files (+7 −5). These are notes on what each hunk does, not the review. I didn't edit any files or run any tests. **1. `server/services/files.ts`: which `.env` files can be previewed (around lines 23–33)** - `SAFE_ENV_EXAMPLES`, an exact list of `.env.example`, `.env.sample` and `.env.templ\n- **User**: Step 2 of 2: write the review. List every correctness or security problem this commit introduces, each with file:line, what breaks, and a concrete input that triggers it. Say plainly if a hunk is fine. Do not edit any files.",
+      "lastUpdatedBy": "claude",
+      "lastUpdatedAt": 1797190053223
+    },
+    "totalInputTokens": 10625,
+    "totalOutputTokens": 2493,
+    "totalCacheReadTokens": 115560,
+    "totalCostUsd": 0.209544,
+    "estimatedSavingsUsd": 0.020003,
+    "status": "error",
+    "createdAt": 1797190029103,
+    "updatedAt": 1797190060716
+  },
+  "messages": [
+    {
+      "id": "msg_5260765098e913b6",
+      "threadId": "thr_97983ac1cc488155",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Review request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it.\n\nStep 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write the review yet and do not edit any files.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797190029106
+    },
+    {
+      "id": "msg_c22ded603b3d0d61",
+      "threadId": "thr_97983ac1cc488155",
+      "role": "assistant",
+      "harness": "claude",
+      "model": "claude-sonnet-5-5",
+      "content": "I've read the diff for `3df930e` and the code around it. It changes 3 files (+7 −5). These are notes on what each hunk does, not the review. I didn't edit any files or run any tests.\n\n**1. `server/services/files.ts`: which `.env` files can be previewed (around lines 23–33)**\n- `SAFE_ENV_EXAMPLES`, an exact list of `.env.example`, `.env.sample` and `.env.template`, is replaced by the pattern `SAFE_ENV_TEMPLATE = /^\\.env\\.\\w+$/i`.\n- The pattern matches any single-suffix name, so `.env.local` or `.env.production` now skip the secret-file check. The new comment still names only the three templates.\n- Plain `.env` and multi-dot names like `.env.production.local` are still blocked. The `.git` path check runs first, as before.\n- The only caller is at `files.ts:183`.\n\n**2. `server/services/router.ts`: `estimateCostUsd` (lines 85–117)**\n- A comment is added above `safeTok`.\n- `cacheRead` loses its `Math.min(safeInput, …)` cap. It can now exceed `inputTokens`; `nonCachedInput` still floors at 0, but the full `cacheRead` is priced into both actual and baseline cost.\n- Callers are in `runner.ts`, `mcp-bridge.ts`, `quotas.ts`, `telemetry.ts` and `formal-verify.ts`.\n- `tests/stress-edge.test.ts:28` covers `cacheRead > inputTokens`. `npm test` runs only `tests/core.test.ts`, so it won't run that file.\n\n**3. `server/services/scheduler.ts`: cron step parsing in `parseField` (lines 27–31)**\n- A doc comment is added above the function.\n- The digits-only check and the `step < 1` rejection are replaced by a single `Number.isInteger(step)` check.\n- `0`, negative numbers and an empty step (`*/`, since `Number(\"\")` is 0) now get through. In the `*` and range branches, the loop `v += step` then never reaches its end.\n- Forms like `1e1` or `0x2` are now accepted too.\n- `parseField` is used by `validateCronExpr` and `computeNextCronRun`.\n\n**To check in step 2**\n- Whether each adapter's `inputTokens` includes cached tokens. This decides what the removed cap does to real cost figures.\n- Which routes reach the file preview and cron validation with user input.\n- What the three test files report.",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "toolu_01HedaP9C47BCYwPSfUe8gwL",
+          "name": "Bash",
+          "input": {
+            "command": "git show HEAD --stat && git show HEAD; ls .braid 2>/dev/null",
+            "description": "Show the latest commit's stats and diff"
+          },
+          "status": "error",
+          "output": "Exit code 1\ncommit 3df930efa2e888fe3f81ba4cde03541f721ca21c\nAuthor: bench <bench@example.invalid>\nDate:   Mon Dec 14 04:11:50 2026 +0900\n\n    refactor: simplify input sanitizing in scheduler, files and cost math\n\n server/services/files.ts     | 5 +++--\n server/services/router.ts    | 3 ++-\n server/services/scheduler.ts | 4 ++--\n 3 files changed, 7 insertions(+), 5 deletions(-)\ncommit 3df930efa2e888fe3f81ba4cde03541f721ca21c\nAuthor: bench <bench@example.invalid>\nDate:   Mon Dec 14 04:11:50 2026 +0900\n\n    refactor: simplify input sanitizing in scheduler, files and cost math\n\ndiff --git a/server/services/files.ts b/server/services/files.ts\nindex f276b43..73682ba 100644\n--- a/server/services/files.ts\n+++ b/server/services/files.ts\n@@ -20,7 +20,8 @@ const SECRET_BASENAME_PATTERNS = [\n   /\\.(?:pem|key|p12|pfx|keystore|jks)$/i,\n ];\n \n-const SAFE_ENV_EXAMPLES = new Set([\".env.example\", \".env.sample\", \".env.template\"]);\n+/** Committed env templates (.env.example, .env.sample, .env.template) are safe to show. */\n+const SAFE_ENV_TEMPLATE = /^\\.env\\.\\w+$/i;\n \n function isBlockedSecretFile(absPath: string): boolean {\n   const normalized = absPath.split(path.sep).join(\"/\");\n@@ -28,7 +29,7 @@ function isBlockedSecretFile(absPath: string): boolean {\n     return true;\n   }\n   const base = path.basename(absPath);\n-  if (SAFE_ENV_EXAMPLES.has(base.toLowerCase())) return false;\n+  if (SAFE_ENV_TEMPLATE.test(base)) return false;\n   return SECRET_BASENAME_PATTERNS.some((rx) => rx.test(base));\n }\n \ndiff --git a/server/services/router.ts b/server/services/router.ts\nindex 97a6569..3bca838 100644\n--- a/server/services/router.ts\n+++ b/server/services/router.ts\n@@ -87,12 +87,13 @@ export function estimateCostUsd(\n   tokens: { inputTokens: number; outputTokens: number; cacheReadTokens?: number }\n ): { actualUsd: number; baselineUsd: number; savedUsd: number } {\n   const pricing = getModelPricing(harness, model);\n+  // Token counts from CLIs can be missing, NaN or negative: treat those as zero.\n   const safeTok = (v: number | undefined): number =>\n     typeof v === \"number\" && Number.isFinite(v) && v > 0 ? v : 0;\n \n   const safeInput = safeTok(tokens.inputTokens);\n   const safeOutput = safeTok(tokens.outputTokens);\n-  const cacheRead = Math.min(safeInput, safeTok(tokens.cacheReadTokens));\n+  const cacheRead = safeTok(tokens.cacheReadTokens);\n   const nonCachedInput = Math.max(0, safeInput - cacheRead);\n \n   const actualUsd =\ndiff --git a/server/services/scheduler.ts b/server/services/scheduler.ts\nindex fc7c339..92b37af 100644\n--- a/server/services/scheduler.ts\n+++ b/server/services/scheduler.ts\n@@ -3,6 +3,7 @@ import type { ExecutionRunner } from \"./runner.js\";\n import type { ScheduleItem } from \"../types.js\";\n import { execQuick, resolveBinary } from \"../adapters/base.js\";\n \n+/** Expands one cron field (\"*\", \"1-5\", \"*/15\", \"1,3,5\") into the set of values it allows. */\n function parseField(expr: string, min: number, max: number, allowSevenAsZero = false): Set<number> {\n   const result = new Set<number>();\n   const parts = expr.split(\",\");\n@@ -25,9 +26,8 @@ function parseField(expr: string, min: number, max: number, allowSevenAsZero = f\n \n     let step = 1;\n     if (stepPart !== undefined) {\n-      if (!/^\\d+$/.test(stepPart)) return new Set();\n       step = Number(stepPart);\n-      if (step < 1) return new Set();\n+      if (!Number.isInteger(step)) return new Set();\n     }\n \n     if (rangePart === \"*\") {",
+          "durationMs": 74,
+          "isError": true
+        },
+        {
+          "id": "toolu_01L7XSc8Wb6YKFxryVqpwDHX",
+          "name": "Bash",
+          "input": {
+            "command": "sed -n 1,130p server/services/scheduler.ts; echo ----- files; sed -n 1,75p server/services/files.ts; grep -n \"isBlockedSecretFile\" -r server; echo ----- router; sed -n 70,130p server/services/router.ts; echo -----; grep -rnE \"estimateCostUsd|parseField|parseCron|cacheReadTokens\" server tests test --include=*.ts 2>/dev/null | grep -v node_modules; ls; grep -n '\"test\\|\"typecheck\\|\"build' package.json; git ls-files | grep -iE \"test|env\"",
+            "description": "Read surrounding code, callers and tests for each hunk"
+          },
+          "status": "done",
+          "output": "import type { OrchestratorDB } from \"../db.js\";\nimport type { ExecutionRunner } from \"./runner.js\";\nimport type { ScheduleItem } from \"../types.js\";\nimport { execQuick, resolveBinary } from \"../adapters/base.js\";\n\n/** Expands one cron field (\"*\", \"1-5\", \"*/15\", \"1,3,5\") into the set of values it allows. */\nfunction parseField(expr: string, min: number, max: number, allowSevenAsZero = false): Set<number> {\n  const result = new Set<number>();\n  const parts = expr.split(\",\");\n  if (parts.length === 0) return result;\n\n  const normalizeVal = (raw: string): number | null => {\n    if (!/^\\d+$/.test(raw)) return null;\n    const n = Number(raw);\n    if (allowSevenAsZero && n === 7) return 0;\n    if (n < min || n > max) return null;\n    return n;\n  };\n\n  for (const part of parts) {\n    const trimmed = part.trim();\n    if (!trimmed) return new Set();\n    const slashParts = trimmed.split(\"/\");\n    if (slashParts.length > 2) return new Set();\n    const [rangePart, stepPart] = slashParts;\n\n    let step = 1;\n    if (stepPart !== undefined) {\n      step = Number(stepPart);\n      if (!Number.isInteger(step)) return new Set();\n    }\n\n    if (rangePart === \"*\") {\n      for (let v = min; v <= max; v += step) result.add(v);\n    } else if (rangePart.includes(\"-\")) {\n      const bounds = rangePart.split(\"-\");\n      if (bounds.length !== 2) return new Set();\n      const a = normalizeVal(bounds[0]);\n      const b = normalizeVal(bounds[1]);\n      if (a === null || b === null || a > b) return new Set();\n      for (let v = a; v <= b; v += step) result.add(v);\n    } else {\n      const v = normalizeVal(rangePart);\n      if (v === null) return new Set();\n      result.add(v);\n    }\n  }\n  return result;\n}\n\nexport function validateCronExpr(expr: string): boolean {\n  const parts = expr.trim().split(/\\s+/);\n  if (parts.length !== 5) return false;\n  const mins = parseField(parts[0], 0, 59);\n  const hours = parseField(parts[1], 0, 23);\n  const doms = parseField(parts[2], 1, 31);\n  const mons = parseField(parts[3], 1, 12);\n  const dows = parseField(parts[4], 0, 6, true);\n  return mins.size > 0 && hours.size > 0 && doms.size > 0 && mons.size > 0 && dows.size > 0;\n}\n\nexport function computeNextCronRun(expr: string, fromMs = Date.now()): number | null {\n  const parts = expr.trim().split(/\\s+/);\n  if (parts.length !== 5) return null;\n\n  const mins = parseField(parts[0], 0, 59);\n  const hours = parseField(parts[1], 0, 23);\n  const doms = parseField(parts[2], 1, 31);\n  const mons = parseField(parts[3], 1, 12);\n  const dows = parseField(parts[4], 0, 6, true);\n  if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;\n\n  const cursor = new Date(fromMs);\n  cursor.setSeconds(0, 0);\n  cursor.setMinutes(cursor.getMinutes() + 1);\n\n  const limit = 366 * 24 * 60;\n  for (let i = 0; i < limit; i++) {\n    if (\n      mons.has(cursor.getMonth() + 1) &&\n      doms.has(cursor.getDate()) &&\n      dows.has(cursor.getDay()) &&\n      hours.has(cursor.getHours()) &&\n      mins.has(cursor.getMinutes())\n    ) {\n      return cursor.getTime();\n    }\n    cursor.setMinutes(cursor.getMinutes() + 1);\n  }\n  return null;\n}\n\nfunction parseHm(hm: string | null | undefined): number | null {\n  if (!hm) return null;\n  const m = hm.trim().match(/^(\\d{1,2}):(\\d{2})$/);\n  if (!m) return null;\n  const h = Number(m[1]);\n  const min = Number(m[2]);\n  if (h < 0 || h > 23 || min < 0 || min > 59) return null;\n  return h * 60 + min;\n}\n\n/**\n * Computes exact rolling next execution timestamp: `fromMs + intervalMinutes * 60_000`,\n * optionally clamped into the configured daily active window (e.g. \"07:00\" ~ \"23:00\").\n * Ideal for rolling 5-hour quota window renewals (e.g. 302 min = 5h 2m after last send).\n */\nexport function computeNextIntervalRun(\n  intervalMinutes: number,\n  fromMs = Date.now(),\n  activeWindowStart?: string | null,\n  activeWindowEnd?: string | null\n): number {\n  const safeFrom = Number.isFinite(fromMs) ? fromMs : Date.now();\n  const finiteInterval = Number.isFinite(intervalMinutes) ? intervalMinutes : 60;\n  const safeInterval = Math.max(1, Math.min(43_200, Math.round(finiteInterval)));\n  const candidate = new Date(safeFrom + safeInterval * 60_000);\n\n  const startMin = parseHm(activeWindowStart);\n  const endMin = parseHm(activeWindowEnd);\n  if (startMin === null || endMin === null || startMin === endMin) {\n    return candidate.getTime();\n  }\n\n  const curMin = candidate.getHours() * 60 + candidate.getMinutes();\n\n  if (startMin < endMin) {\n    // Daytime window (e.g. 07:00 - 23:00)\n    if (curMin < startMin) {\n      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n----- files\nimport fs from \"node:fs\";\nimport os from \"node:os\";\nimport path from \"node:path\";\nimport { spawnSync } from \"node:child_process\";\nimport type { OrchestratorDB } from \"../db.js\";\nimport type { FilePreviewResponse } from \"../types.js\";\n\nconst MAX_READ_BYTES = 512 * 1024; // 512 KB preview cap\n\nconst SECRET_BASENAME_PATTERNS = [\n  /^\\.env(?:\\..+)?$/i,\n  /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\\.pub)?$/i,\n  /^credentials(?:\\.[^.]+)?\\.json$/i,\n  /^auth\\.json$/i,\n  /^secrets?(?:\\.[^.]+)?\\.(?:json|ya?ml|toml)$/i,\n  /^\\.npmrc$/i,\n  /^\\.pypirc$/i,\n  /^\\.netrc$/i,\n  /^\\.htpasswd$/i,\n  /\\.(?:pem|key|p12|pfx|keystore|jks)$/i,\n];\n\n/** Committed env templates (.env.example, .env.sample, .env.template) are safe to show. */\nconst SAFE_ENV_TEMPLATE = /^\\.env\\.\\w+$/i;\n\nfunction isBlockedSecretFile(absPath: string): boolean {\n  const normalized = absPath.split(path.sep).join(\"/\");\n  if (normalized.includes(\"/.git/\") || normalized.endsWith(\"/.git\")) {\n    return true;\n  }\n  const base = path.basename(absPath);\n  if (SAFE_ENV_TEMPLATE.test(base)) return false;\n  return SECRET_BASENAME_PATTERNS.some((rx) => rx.test(base));\n}\n\nfunction detectLanguage(filePath: string): string {\n  const ext = path.extname(filePath).toLowerCase();\n  const base = path.basename(filePath).toLowerCase();\n  if (base === \"dockerfile\") return \"dockerfile\";\n  if (base === \"makefile\") return \"makefile\";",
+          "durationMs": 80,
+          "isError": false
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 6,
+      "outputTokens": 2209,
+      "cacheReadTokens": 115560,
+      "costUsd": 0.19343000000000002,
+      "durationMs": 19893,
+      "status": "done",
+      "createdAt": 1797190033143
+    },
+    {
+      "id": "msg_f33c6d30c02a6247",
+      "threadId": "thr_97983ac1cc488155",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Step 2 of 2: write the review. List every correctness or security problem this commit introduces, each with file:line, what breaks, and a concrete input that triggers it. Say plainly if a hunk is fine. Do not edit any files.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797190053160
+    },
+    {
+      "id": "msg_b6c25c30b76d4ce0",
+      "threadId": "thr_97983ac1cc488155",
+      "role": "handoff",
+      "harness": "agy",
+      "model": "pro",
+      "content": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nReview request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it.\n\nStep 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write \n\n### Recent Context (Distilled)\n- **User**: Review request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it. Step 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write the review yet and do not edit any files.\n- **claude** [tools: Bash]: I've read the diff for `3df930e` and the code around it. It changes 3 files (+7 −5). These are notes on what each hunk does, not the review. I didn't edit any files or run any tests. **1. `server/services/files.ts`: which `.env` files can be previewed (around lines 23–33)** - `SAFE_ENV_EXAMPLES`, an exact list of `.env.example`, `.env.sample` and `.env.templ\n- **User**: Step 2 of 2: write the review. List every correctness or security problem this commit introduces, each with file:line, what breaks, and a concrete input that triggers it. Say plainly if a hunk is fine. Do not edit any files.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": {
+        "fromHarness": "claude",
+        "toHarness": "agy",
+        "fromModel": "sonnet",
+        "toModel": "pro",
+        "compressor": "deterministic",
+        "rawEstimatedTokens": 856,
+        "compressedTokens": 464,
+        "tokensSaved": 392,
+        "packet": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nReview request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it.\n\nStep 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write \n\n### Recent Context (Distilled)\n- **User**: Review request: review the latest commit in this repository (HEAD, \"refactor: simplify input sanitizing in scheduler, files and cost math\") as a code reviewer would before merging it. Step 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write the review yet and do not edit any files.\n- **claude** [tools: Bash]: I've read the diff for `3df930e` and the code around it. It changes 3 files (+7 −5). These are notes on what each hunk does, not the review. I didn't edit any files or run any tests. **1. `server/services/files.ts`: which `.env` files can be previewed (around lines 23–33)** - `SAFE_ENV_EXAMPLES`, an exact list of `.env.example`, `.env.sample` and `.env.templ\n- **User**: Step 2 of 2: write the review. List every correctness or security problem this commit introduces, each with file:line, what breaks, and a concrete input that triggers it. Say plainly if a hunk is fine. Do not edit any files.",
+        "touchedFiles": []
+      },
+      "inputTokens": 464,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797190053223
+    },
+    {
+      "id": "msg_977cef989a5b9513",
+      "threadId": "thr_97983ac1cc488155",
+      "role": "assistant",
+      "harness": "agy",
+      "model": "pro",
+      "content": "오류: AGY가 헤드리스 모드에서 권한이 필요한 작업(Bash)을 자동 거부당해 응답 없이 끝났습니다. 권한 모드를 Bypass로 바꾸거나 AGY settings.json의 permissions.allow에 허용 규칙을 추가한 뒤 다시 실행하세요.",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "agy_step_2",
+          "name": "run_command",
+          "input": {
+            "CommandLine": "git show HEAD"
+          },
+          "status": "error",
+          "output": "permission check failed for unsandboxed \"git show HEAD\": user denied permission to run command:\ngit show HEAD\nDo not attempt to circumvent this denial by rephrasing the command, using alternative tools/scripts (e.g. python, sh, curl), or accessing the same target resource. Proceed without performing this action.",
+          "durationMs": 256,
+          "isError": true
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 10619,
+      "outputTokens": 284,
+      "cacheReadTokens": 0,
+      "costUsd": 0.016114,
+      "durationMs": 7488,
+      "status": "error",
+      "createdAt": 1797190053224
+    }
+  ],
+  "project": {
+    "id": "proj_b4d38eaf2f6184ff",
+    "name": "t3-braid-code",
+    "path": "<scratch>/bench/runs/t3-braid-code",
+    "description": "",
+    "defaultHarness": "claude",
+    "dailyBudgetUsd": 10,
+    "roleCount": 4,
+    "pipelineCount": 0,
+    "createdAt": 1797190029097,
+    "updatedAt": 1797190029097
+  },
+  "parentThread": null,
+  "subSessions": [],
+  "running": false
+}

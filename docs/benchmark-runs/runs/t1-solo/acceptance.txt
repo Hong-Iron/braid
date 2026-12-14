@@ -1,0 +1,15 @@
+== hidden acceptance test: t1-cron-dom-dow.accept.test.ts
+✔ T1: DOM and DOW both restricted -> OR semantics (1.777334ms)
+✔ T1: only one of DOM/DOW restricted keeps AND with the wildcard (unchanged behaviour) (2.705958ms)
+ℹ pass 2
+ℹ fail 0
+== tests/pbt.test.ts (existing property tests)
+ℹ pass 5
+ℹ fail 0
+== tests/core.test.ts cron + any test the agent added (name filter: cron|Cron|macro|DOM|day-of)
+✔ Cron parser validates expressions and computes accurate next execution times (0.751208ms)
+✔ Cron day-of-month and day-of-week follow Vixie semantics (11.634833ms)
+ℹ pass 2
+ℹ fail 0
+== typecheck (hidden test removed)
+tsc exit: 0

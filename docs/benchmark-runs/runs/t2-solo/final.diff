@@ -1,0 +1,172 @@
+diff --git a/server/services/scheduler.ts b/server/services/scheduler.ts
+index fc7c339..c8e873e 100644
+--- a/server/services/scheduler.ts
++++ b/server/services/scheduler.ts
+@@ -48,8 +48,25 @@ function parseField(expr: string, min: number, max: number, allowSevenAsZero = f
+   return result;
+ }
+ 
++// Keep in sync with web/src/lib/cron.ts (the web bundle does not import server code).
++const CRON_MACROS = new Map<string, string>([
++  ["@yearly", "0 0 1 1 *"],
++  ["@annually", "0 0 1 1 *"],
++  ["@monthly", "0 0 1 * *"],
++  ["@weekly", "0 0 * * 0"],
++  ["@daily", "0 0 * * *"],
++  ["@midnight", "0 0 * * *"],
++  ["@hourly", "0 * * * *"],
++]);
++
++/** Trims the expression and replaces a standard macro with its 5-field form. */
++export function expandCronMacro(expr: string): string {
++  const trimmed = expr.trim();
++  return CRON_MACROS.get(trimmed) ?? trimmed;
++}
++
+ export function validateCronExpr(expr: string): boolean {
+-  const parts = expr.trim().split(/\s+/);
++  const parts = expandCronMacro(expr).split(/\s+/);
+   if (parts.length !== 5) return false;
+   const mins = parseField(parts[0], 0, 59);
+   const hours = parseField(parts[1], 0, 23);
+@@ -60,7 +77,7 @@ export function validateCronExpr(expr: string): boolean {
+ }
+ 
+ export function computeNextCronRun(expr: string, fromMs = Date.now()): number | null {
+-  const parts = expr.trim().split(/\s+/);
++  const parts = expandCronMacro(expr).split(/\s+/);
+   if (parts.length !== 5) return null;
+ 
+   const mins = parseField(parts[0], 0, 59);
+diff --git a/tests/core.test.ts b/tests/core.test.ts
+index 0f0ebc4..71d526f 100644
+--- a/tests/core.test.ts
++++ b/tests/core.test.ts
+@@ -16,8 +16,10 @@ import { HandoffService } from "../server/services/handoff.js";
+ import {
+   computeNextCronRun,
+   computeNextIntervalRun,
++  expandCronMacro,
+   validateCronExpr,
+ } from "../server/services/scheduler.js";
++import { expandCronMacro as expandWebCronMacro } from "../web/src/lib/cron.js";
+ import { handleRpcMessage } from "../server/mcp-bridge.js";
+ import { createBraidServer } from "../server/index.js";
+ import { runArchitectureLint } from "../server/services/arch-lint.js";
+@@ -172,6 +174,95 @@ test("Cron parser validates expressions and computes accurate next execution tim
+   assert.equal(d.getMinutes(), 0);
+ });
+ 
++const CRON_MACRO_CASES: Array<[string, string]> = [
++  ["@yearly", "0 0 1 1 *"],
++  ["@annually", "0 0 1 1 *"],
++  ["@monthly", "0 0 1 * *"],
++  ["@weekly", "0 0 * * 0"],
++  ["@daily", "0 0 * * *"],
++  ["@midnight", "0 0 * * *"],
++  ["@hourly", "0 * * * *"],
++];
++
++test("Cron macros behave exactly like their 5-field equivalents", () => {
++  const bases = [
++    "2026-12-13T08:10:00",
++    "2026-12-31T23:59:30",
++    "2028-01-01T00:00:00",
++    "2028-02-28T23:30:00",
++  ].map((s) => new Date(s).getTime());
++
++  for (const [macro, fields] of CRON_MACRO_CASES) {
++    for (const expr of [macro, `  ${macro} \n`]) {
++      assert.equal(validateCronExpr(expr), true, `Expected valid: ${JSON.stringify(expr)}`);
++      for (const base of bases) {
++        const next = computeNextCronRun(expr, base);
++        assert.ok(next !== null, `Expected a next run for ${macro}`);
++        assert.equal(next, computeNextCronRun(fields, base), `${macro} differs from ${fields}`);
++      }
++      // The server and the web calendar keep separate macro tables; they must agree
++      assert.equal(expandCronMacro(expr), fields);
++      assert.equal(expandWebCronMacro(expr), fields);
++    }
++  }
++
++  // 2026-12-13 is a Sunday, so @weekly lands on the following Sunday at 00:00
++  assert.equal(
++    computeNextCronRun("@weekly", bases[0]),
++    new Date("2026-12-20T00:00:00").getTime()
++  );
++});
++
++test("Unsupported @ expressions stay invalid", () => {
++  for (const expr of ["@reboot", "@", "@Daily", "@every 5m", "@daily *", "@constructor"]) {
++    assert.equal(validateCronExpr(expr), false, `Expected invalid: ${expr}`);
++    assert.equal(computeNextCronRun(expr), null, `Expected no next run: ${expr}`);
++  }
++});
++
++test("Schedules API accepts cron macros on create and update and rejects @reboot", async () => {
++  const dir = makeTempDir();
++  const { server, scheduler, db } = createBraidServer({ dataDir: dir, startScheduler: false });
++
++  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  const port = (server.address() as AddressInfo).port;
++  const base = `http://127.0.0.1:${port}`;
++  const send = (method: string, url: string, body: unknown) =>
++    fetch(`${base}${url}`, {
++      method,
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify(body),
++    });
++
++  try {
++    const projectId = db.listProjects()[0].id;
++    const draft = { projectId, name: "Macro", scheduleType: "cron", harness: "hermes", prompt: "ping" };
++
++    const createRes = await send("POST", "/api/schedules", { ...draft, cronExpr: "@daily" });
++    assert.equal(createRes.status, 201);
++    const created = (await createRes.json()) as { id: string; cronExpr: string; nextRunAt: number };
++    assert.equal(created.cronExpr, "@daily");
++    assert.equal(new Date(created.nextRunAt).getHours(), 0);
++    assert.equal(new Date(created.nextRunAt).getMinutes(), 0);
++
++    const patchRes = await send("PATCH", `/api/schedules/${created.id}`, { cronExpr: "@hourly" });
++    assert.equal(patchRes.status, 200);
++    const patched = db.getSchedule(created.id)!;
++    assert.equal(patched.cronExpr, "@hourly");
++    assert.equal(new Date(patched.nextRunAt!).getMinutes(), 0);
++
++    const badCreate = await send("POST", "/api/schedules", { ...draft, cronExpr: "@reboot" });
++    assert.equal(badCreate.status, 400);
++    const badPatch = await send("PATCH", `/api/schedules/${created.id}`, { cronExpr: "@reboot" });
++    assert.equal(badPatch.status, 400);
++    assert.equal(db.getSchedule(created.id)!.cronExpr, "@hourly");
++  } finally {
++    scheduler.stop();
++    await new Promise<void>((resolve) => server.close(() => resolve()));
++    fs.rmSync(dir, { recursive: true, force: true });
++  }
++});
++
+ test("MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls", async () => {
+   const initReply = await handleRpcMessage(
+     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })
+diff --git a/web/src/views/HomeView.tsx b/web/src/views/HomeView.tsx
+index d0bac82..48cdc67 100644
+--- a/web/src/views/HomeView.tsx
++++ b/web/src/views/HomeView.tsx
+@@ -17,6 +17,7 @@ import {
+   X,
+ } from "lucide-react";
+ import { api } from "../lib/api";
++import { expandCronMacro } from "../lib/cron";
+ import {
+   ALL_HARNESSES,
+   HARNESS_META,
+@@ -103,7 +104,7 @@ function scheduleRunsOnDate(sch: ScheduleItem, dateIso: string): boolean {
+   }
+   // Light cron check for daily or day-of-week schedules so the calendar gives useful visual cues
+   if (sch.cronExpr) {
+-    const parts = sch.cronExpr.trim().split(/\s+/);
++    const parts = expandCronMacro(sch.cronExpr).split(/\s+/);
+     if (parts.length === 5) {
+       const [, , dom, mon, dow] = parts;
+       const dt = parseIsoDate(dateIso);

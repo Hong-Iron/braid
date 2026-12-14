@@ -1,0 +1,85 @@
+diff --git a/server/services/scheduler.ts b/server/services/scheduler.ts
+index fc7c339..f586b2f 100644
+--- a/server/services/scheduler.ts
++++ b/server/services/scheduler.ts
+@@ -70,16 +70,21 @@ export function computeNextCronRun(expr: string, fromMs = Date.now()): number |
+   const dows = parseField(parts[4], 0, 6, true);
+   if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;
+ 
++  const domRestricted = !parts[2].startsWith("*");
++  const dowRestricted = !parts[4].startsWith("*");
++
+   const cursor = new Date(fromMs);
+   cursor.setSeconds(0, 0);
+   cursor.setMinutes(cursor.getMinutes() + 1);
+ 
+   const limit = 366 * 24 * 60;
+   for (let i = 0; i < limit; i++) {
++    const domMatch = doms.has(cursor.getDate());
++    const dowMatch = dows.has(cursor.getDay());
++    const dayMatch = domRestricted && dowRestricted ? domMatch || dowMatch : domMatch && dowMatch;
+     if (
+       mons.has(cursor.getMonth() + 1) &&
+-      doms.has(cursor.getDate()) &&
+-      dows.has(cursor.getDay()) &&
++      dayMatch &&
+       hours.has(cursor.getHours()) &&
+       mins.has(cursor.getMinutes())
+     ) {
+diff --git a/tests/core.test.ts b/tests/core.test.ts
+index 0f0ebc4..376c516 100644
+--- a/tests/core.test.ts
++++ b/tests/core.test.ts
+@@ -172,6 +172,52 @@ test("Cron parser validates expressions and computes accurate next execution tim
+   assert.equal(d.getMinutes(), 0);
+ });
+ 
++test("Cron parser uses Vixie OR semantics when both day-of-month and day-of-week are restricted", () => {
++  // 2026-12-01 is a Tuesday; 2026-12-07 is a Monday
++  const dec1Morning = new Date("2026-12-01T08:00:00").getTime();
++  const firstRun = computeNextCronRun("0 9 1 * 1", dec1Morning);
++  assert.ok(firstRun !== null);
++  const firstDate = new Date(firstRun!);
++  assert.equal(firstDate.getFullYear(), 2026);
++  assert.equal(firstDate.getMonth(), 11);
++  assert.equal(firstDate.getDate(), 1);
++  assert.equal(firstDate.getDay(), 2);
++  assert.equal(firstDate.getHours(), 9);
++  assert.equal(firstDate.getMinutes(), 0);
++
++  // After 2026-12-01 09:00, the next match is Monday 2026-12-07 09:00 (not the next Monday that falls on the 1st)
++  const secondRun = computeNextCronRun("0 9 1 * 1", firstRun!);
++  assert.ok(secondRun !== null);
++  const secondDate = new Date(secondRun!);
++  assert.equal(secondDate.getFullYear(), 2026);
++  assert.equal(secondDate.getMonth(), 11);
++  assert.equal(secondDate.getDate(), 7);
++  assert.equal(secondDate.getDay(), 1);
++  assert.equal(secondDate.getHours(), 9);
++  assert.equal(secondDate.getMinutes(), 0);
++
++  // Wildcard in either field still uses AND semantics
++  const dowOnly = computeNextCronRun("0 9 * * 1", dec1Morning);
++  assert.ok(dowOnly !== null);
++  assert.equal(new Date(dowOnly!).getDate(), 7);
++
++  const domOnly = computeNextCronRun("0 9 1 * *", firstRun!);
++  assert.ok(domOnly !== null);
++  const domOnlyDate = new Date(domOnly!);
++  assert.equal(domOnlyDate.getFullYear(), 2027);
++  assert.equal(domOnlyDate.getMonth(), 0);
++  assert.equal(domOnlyDate.getDate(), 1);
++
++  // Stepped wildcard (*/2) counts as star in Vixie cron, so it stays AND with day-of-week:
++  // after Mon Dec 7 (odd), Mon Dec 14 is even, so next match is Mon Dec 21
++  const steppedStar = computeNextCronRun("0 9 */2 * 1", secondRun!);
++  assert.ok(steppedStar !== null);
++  const steppedDate = new Date(steppedStar!);
++  assert.equal(steppedDate.getMonth(), 11);
++  assert.equal(steppedDate.getDate(), 21);
++  assert.equal(steppedDate.getDay(), 1);
++});
++
+ test("MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls", async () => {
+   const initReply = await handleRpcMessage(
+     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })

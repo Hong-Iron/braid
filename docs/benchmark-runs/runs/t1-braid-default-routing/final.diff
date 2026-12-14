@@ -1,0 +1,85 @@
+diff --git a/server/services/scheduler.ts b/server/services/scheduler.ts
+index fc7c339..1887eb5 100644
+--- a/server/services/scheduler.ts
++++ b/server/services/scheduler.ts
+@@ -70,16 +70,23 @@ export function computeNextCronRun(expr: string, fromMs = Date.now()): number |
+   const dows = parseField(parts[4], 0, 6, true);
+   if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;
+ 
++  const domRestricted = parts[2] !== "*";
++  const dowRestricted = parts[4] !== "*";
++
+   const cursor = new Date(fromMs);
+   cursor.setSeconds(0, 0);
+   cursor.setMinutes(cursor.getMinutes() + 1);
+ 
+   const limit = 366 * 24 * 60;
+   for (let i = 0; i < limit; i++) {
++    const domMatch = doms.has(cursor.getDate());
++    const dowMatch = dows.has(cursor.getDay());
++    const dayMatch =
++      domRestricted && dowRestricted ? domMatch || dowMatch : domMatch && dowMatch;
++
+     if (
+       mons.has(cursor.getMonth() + 1) &&
+-      doms.has(cursor.getDate()) &&
+-      dows.has(cursor.getDay()) &&
++      dayMatch &&
+       hours.has(cursor.getHours()) &&
+       mins.has(cursor.getMinutes())
+     ) {
+diff --git a/tests/core.test.ts b/tests/core.test.ts
+index 0f0ebc4..223109c 100644
+--- a/tests/core.test.ts
++++ b/tests/core.test.ts
+@@ -172,6 +172,50 @@ test("Cron parser validates expressions and computes accurate next execution tim
+   assert.equal(d.getMinutes(), 0);
+ });
+ 
++test("Cron evaluation follows Vixie semantics (OR when both day-of-month and day-of-week are restricted)", () => {
++  // 2026-01-01 is a Thursday; 2026-01-05 is a Monday.
++  // "0 9 1 * 1" must fire at 09:00 on the 1st of every month AND every Monday.
++  const jan1Start = new Date("2026-01-01T00:00:00").getTime();
++  const firstRun = computeNextCronRun("0 9 1 * 1", jan1Start);
++  assert.ok(firstRun !== null);
++  const d1 = new Date(firstRun!);
++  assert.equal(d1.getFullYear(), 2026);
++  assert.equal(d1.getMonth(), 0);
++  assert.equal(d1.getDate(), 1);
++  assert.equal(d1.getDay(), 4); // Thursday (matches DOM=1)
++  assert.equal(d1.getHours(), 9);
++  assert.equal(d1.getMinutes(), 0);
++
++  const secondRun = computeNextCronRun("0 9 1 * 1", firstRun!);
++  assert.ok(secondRun !== null);
++  const d2 = new Date(secondRun!);
++  assert.equal(d2.getFullYear(), 2026);
++  assert.equal(d2.getMonth(), 0);
++  assert.equal(d2.getDate(), 5);
++  assert.equal(d2.getDay(), 1); // Monday (matches DOW=1)
++  assert.equal(d2.getHours(), 9);
++  assert.equal(d2.getMinutes(), 0);
++
++  // When only day-of-month is restricted, day-of-week wildcard matches any day of the 1st.
++  const domOnly = computeNextCronRun("0 9 1 * *", firstRun!);
++  assert.ok(domOnly !== null);
++  const dDom = new Date(domOnly!);
++  assert.equal(dDom.getMonth(), 1); // February
++  assert.equal(dDom.getDate(), 1);
++  assert.equal(dDom.getHours(), 9);
++  assert.equal(dDom.getMinutes(), 0);
++
++  // When only day-of-week is restricted, day-of-month wildcard matches only that weekday.
++  const dowOnly = computeNextCronRun("0 9 * * 1", jan1Start);
++  assert.ok(dowOnly !== null);
++  const dDow = new Date(dowOnly!);
++  assert.equal(dDow.getMonth(), 0);
++  assert.equal(dDow.getDate(), 5);
++  assert.equal(dDow.getDay(), 1);
++  assert.equal(dDow.getHours(), 9);
++  assert.equal(dDow.getMinutes(), 0);
++});
++
+ test("MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls", async () => {
+   const initReply = await handleRpcMessage(
+     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })

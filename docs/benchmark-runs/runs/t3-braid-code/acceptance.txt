@@ -1,0 +1,6 @@
+Graded by hand against acceptance/t3-review-checklist.md.
+Phase 2 (AGY) produced no review: Braid recorded status "error" with the message that headless AGY auto-denied
+a Bash call (it tried to re-read the diff) and ended without a response. The handoff packet carried only the first
+360 characters of Claude's step-1 notes, which stop before any of the three hunks is described in full.
+1. scheduler.ts: not reported   2. files.ts: not reported   3. router.ts: not reported
+RESULT: FAIL (0/3, no review written)

@@ -1,0 +1,516 @@
+{
+  "thread": {
+    "id": "thr_8c4a03069b84f2e5",
+    "projectId": "proj_26c9da15c0c70969",
+    "parentThreadId": null,
+    "subagentRole": null,
+    "mergedIntoParentAt": null,
+    "title": "t2-braid-code",
+    "activeHarness": "agy",
+    "activeModel": "pro",
+    "effort": "medium",
+    "permissionMode": "acceptEdits",
+    "useWorktree": false,
+    "worktreePath": null,
+    "claudeSessionId": "ad6c6aa9-8c17-45ac-a377-06f7a2aed5ba",
+    "hermesSessionId": null,
+    "agyConversationId": "42cfa74d-c21e-4dfe-a93f-ac8dbb1612f2",
+    "codexThreadId": null,
+    "sharedContext": {
+      "goal": "Feature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@wee",
+      "decisions": [],
+      "touchedFiles": [],
+      "openQuestions": [],
+      "compressedSummary": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nFeature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@wee\n\n### Recent Context (Distilled)\n- **User**: Feature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@weekly = Sunday 00:00). Anything else starting with @ (for exam\n- **claude** [tools: Bash]: Investigation only: I edited no files and ran no code or tests, so the findings below come from reading the source. ## Cause Nothing expands macros. Each place that reads a cron expression splits it on whitespace and requires exactly 5 fields, so `@daily` is a single field and gets rejected. | Location | What happens with `@daily` today | |---|---| | `valida\n- **User**: Step 2 of 2: implement the change from step 1 and add the tests to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.",
+      "lastUpdatedBy": "claude",
+      "lastUpdatedAt": 1797190078469
+    },
+    "totalInputTokens": 96983,
+    "totalOutputTokens": 20727,
+    "totalCacheReadTokens": 804143,
+    "totalCostUsd": 0.4552364,
+    "estimatedSavingsUsd": 0.096165,
+    "status": "idle",
+    "createdAt": 1797190029103,
+    "updatedAt": 1797190213279
+  },
+  "messages": [
+    {
+      "id": "msg_46f5dccfa5bd62c5",
+      "threadId": "thr_8c4a03069b84f2e5",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Feature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@weekly = Sunday 00:00). Anything else starting with @ (for example @reboot) must stay invalid. Leading/trailing whitespace should be tolerated as it is for 5-field expressions. Add tests for the new behaviour to the existing test suite.\n\nStep 1 of 2: investigate only. Find the code responsible, explain the cause, and write a short plan for the fix and for a regression test. Do not edit any files in this step.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797190029117
+    },
+    {
+      "id": "msg_fd40a4d573046620",
+      "threadId": "thr_8c4a03069b84f2e5",
+      "role": "assistant",
+      "harness": "claude",
+      "model": "claude-sonnet-5-5",
+      "content": "Investigation only: I edited no files and ran no code or tests, so the findings below come from reading the source.\n\n## Cause\n\nNothing expands macros. Each place that reads a cron expression splits it on whitespace and requires exactly 5 fields, so `@daily` is a single field and gets rejected.\n\n| Location | What happens with `@daily` today |\n|---|---|\n| `validateCronExpr`, `server/services/scheduler.ts:51` | Returns `false`, so `POST` and `PATCH /api/schedules` (`server/index.ts:1244`, `:1288`) answer 400 |\n| `computeNextCronRun`, `server/services/scheduler.ts:62` | Returns `null`, so there is no next run |\n| `scheduleRunsOnDate`, `web/src/views/HomeView.tsx:105` | A separate, simplified cron check for the calendar. It skips anything without 5 fields, so a macro schedule would show only on its `nextRunAt` day |\n\nThe third one is easy to miss. Fixing only the server would let macro schedules save and run while the home calendar showed them incorrectly.\n\n## Fix plan\n\n1. **Server (`scheduler.ts`):** add a lookup table and apply it in one field-splitting helper that both `validateCronExpr` and `computeNextCronRun` use:\n   - `@yearly`, `@annually` → `0 0 1 1 *`\n   - `@monthly` → `0 0 1 * *`\n   - `@weekly` → `0 0 * * 0`\n   - `@daily`, `@midnight` → `0 0 * * *`\n   - `@hourly` → `0 * * * *`\n\n   The helper trims first, then looks up the whole string. `@reboot`, unknown names and `@daily *` stay invalid because they still aren't 5 fields.\n2. **Web:** `web/` may not import from `server/` (a rule in `arch-lint.ts`), so put the same small table in a new `web/src/lib/cron.ts` and call it from `scheduleRunsOnDate`. The duplication is deliberate, and a test will keep the two copies in step.\n3. **Leave as is:** the stored `cronExpr` stays as typed (the UI shows `cron @daily`), and the API routes need no change because they already go through the two server functions.\n\nMacros will be lowercase only, so `@Daily` is rejected. Your request didn't ask for case-insensitivity.\n\n## Regression tests (`tests/core.test.ts`, which `npm test` runs)\n\n- **Equivalence:** for all 7 macros, with and without surrounding whitespace, `validateCronExpr` is true and `computeNextCronRun` equals the 5-field result from the same fixed start time.\n- **Calendar meaning:** `@weekly` lands on Sunday at 00:00.\n- **Rejection:** `@reboot`, `@`, `@DAILY`, `@daily *` and `@every 5m` are invalid and give `null`.\n- **API:** `POST` with `@daily` returns 201 with a `nextRunAt`, `PATCH` to `@hourly` succeeds, and `@reboot` returns 400.\n- **Web parity:** the web helper and the server agree for every macro. This needs the server's expansion helper to be exported.\n\n`node_modules` isn't installed in this checkout, so step 2 needs `npm ci` before running `npm test`, `npm run typecheck` and `npm run verify:arch`. No test will render the calendar itself; only its expansion helper is covered.",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "toolu_017Jw8wLoDD8Syha73dVEmRW",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/bench/runs/t2-braid-code; git ls-files | head -150; echo ---; grep -rniE \"cron\" --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git -I . | cut -c1-220 | head -150",
+            "description": "List files and search for cron references"
+          },
+          "status": "done",
+          "output": ".github/FUNDING.yml\n.github/workflows/ci.yml\n.github/workflows/release.yml\n.gitignore\nFEATURE_MAP.md\nLICENSE\nREADME.md\ndesktop/icons/icon.icns\ndesktop/icons/icon.ico\ndesktop/icons/icon.png\ndesktop/main.ts\ndocs/BENCHMARK.md\ndocs/assets/braid-icon.png\ndocs/assets/handoff.gif\ndocs/feature-map.yaml\ndocs/formal/BraidConcurrency.cfg\ndocs/formal/BraidConcurrency.tla\ndocs/screenshots/home.png\ndocs/screenshots/knowledge.png\ndocs/screenshots/routing.png\ndocs/screenshots/settings.png\ndocs/screenshots/tasks.png\ndocs/screenshots/telemetry.png\ndocs/screenshots/workspace.png\ninstall.sh\npackage-lock.json\npackage.json\nscripts/benchmark-compare.ts\nscripts/braid-cli.ts\nscripts/build-desktop.ts\nscripts/build-exe.ts\nscripts/package-exe.sh\nserver/adapters/agy.ts\nserver/adapters/base.ts\nserver/adapters/claude.ts\nserver/adapters/codex.ts\nserver/adapters/hermes.ts\nserver/adapters/index.ts\nserver/db.ts\nserver/index.ts\nserver/mcp-bridge.ts\nserver/runtime.ts\nserver/services/arch-lint.ts\nserver/services/connectors.ts\nserver/services/feature-map.ts\nserver/services/file-scan-cache.ts\nserver/services/files.ts\nserver/services/folder-picker.ts\nserver/services/formal-verify.ts\nserver/services/git.ts\nserver/services/graphify.ts\nserver/services/handoff.ts\nserver/services/inspector.ts\nserver/services/knowledge.ts\nserver/services/local-guard.ts\nserver/services/quotas.ts\nserver/services/router.ts\nserver/services/runner.ts\nserver/services/scheduler.ts\nserver/services/skills.ts\nserver/services/telemetry.ts\nserver/services/terminal.ts\nserver/services/trust-pyramid.ts\nserver/services/update-check.ts\nserver/standalone.ts\nserver/types.ts\ntests/core.test.ts\ntests/pbt.test.ts\ntests/stress-edge.test.ts\ntsconfig.json\ntsconfig.server.json\nweb/index.html\nweb/public/favicon.png\nweb/src/App.tsx\nweb/src/components/ContributionHeatmap.tsx\nweb/src/components/FileViewerModal.tsx\nweb/src/components/FolderPathInput.tsx\nweb/src/components/GraphifyExplorer.tsx\nweb/src/components/HandoffCard.tsx\nweb/src/components/MarkdownView.tsx\nweb/src/components/MediaThumbs.tsx\nweb/src/components/ModelSelect.tsx\nweb/src/components/PipelineBuilder.tsx\nweb/src/components/ProjectRolesEditor.tsx\nweb/src/components/QuotaCornerWidget.tsx\nweb/src/components/ResizeHandle.tsx\nweb/src/components/RoutingMatrixCard.tsx\nweb/src/components/SessionInspectorDrawer.tsx\nweb/src/components/SettingsTabs.tsx\nweb/src/components/Sidebar.tsx\nweb/src/components/ToolCallCard.tsx\nweb/src/components/TrustPyramidPanel.tsx\nweb/src/components/UpdateBanner.tsx\nweb/src/components/fileViewerContext.ts\nweb/src/components/panes/BrowserPane.tsx\nweb/src/components/panes/PreviewPane.tsx\nweb/src/components/panes/TerminalPane.tsx\nweb/src/index.css\nweb/src/lib/api.ts\nweb/src/lib/format.ts\nweb/src/lib/i18n.tsx\nweb/src/lib/media.ts\nweb/src/lib/theme.ts\nweb/src/lib/updates.ts\nweb/src/main.tsx\nweb/src/types.ts\nweb/src/views/HomeView.tsx\nweb/src/views/KnowledgeView.tsx\nweb/src/views/ProjectsMcpView.tsx\nweb/src/views/RoutingView.tsx\nweb/src/views/SchedulerView.tsx\nweb/src/views/SessionsView.tsx\nweb/src/views/SettingsView.tsx\nweb/src/views/SkillsView.tsx\nweb/src/views/TasksView.tsx\nweb/src/views/TelemetryView.tsx\nweb/src/views/WorkspaceView.tsx\nweb/vite.config.ts\n---\nREADME.md:63:  - Automatically fires ultra-low-token pings (`haiku` / `flash` / `codex-mini-latest`) every `N` minutes (default `302 min = 5h 2m`) strictly inside your configured active hours (e.g. `07:00–23:00`), plus\nweb/src/components/RoutingMatrixCard.tsx:65:    descEn: \"Keep recurring cron checks 100% on local Hermes models for $0 fixed cost\",\nweb/src/components/RoutingMatrixCard.tsx:67:    descKo: \"주기적 Cron 점검은 100% Hermes 로컬 모델로 실행해 고정비 $0 유지\",\nweb/src/types.ts:209:  scheduleType: \"cron\" | \"interval\" | \"once\";\nweb/src/types.ts:210:  cronExpr: string | null;\nweb/src/views/SchedulerView.tsx:60:const CRON_PRESETS = [\nweb/src/views/SchedulerView.tsx:169:  const [scheduleType, setScheduleType] = useState<\"interval\" | \"cron\" | \"once\">(\"interval\");\nweb/src/views/SchedulerView.tsx:174:  const [cronExpr, setCronExpr] = useState(\"0 9 * * *\");\nweb/src/views/SchedulerView.tsx:257:          cronExpr: scheduleType === \"cron\" ? cronExpr : null,\nweb/src/views/SchedulerView.tsx:368:                Standard cron (<code>0 */5 * * *</code>) drifts to a 4-hour gap across midnight. The rolling interval scheduler aligns each cycle to the actual send time.\nweb/src/views/SchedulerView.tsx:372:                일반 Cron(<code>0 */5 * * *</code>)은 자정 경계에서 4시간 간격으로 어긋납니다. 롤링 간격 스케줄러는 실제 발송 시각에 맞춰 다음 �\nweb/src/views/SchedulerView.tsx:519:                          : s.scheduleType === \"cron\"\nweb/src/views/SchedulerView.tsx:520:                            ? `cron ${s.cronExpr}`\nweb/src/views/SchedulerView.tsx:692:      {/* Native Hermes Cron */}\nweb/src/views/SchedulerView.tsx:696:            {tr(\"Hermes Native Cron\", \"Hermes 네이티브 Cron\")} (\nweb/src/views/SchedulerView.tsx:697:            <code className=\"font-mono text-ink-2\">hermes cron list</code>)\nweb/src/views/SchedulerView.tsx:705:            tr(\"No native Hermes cron jobs registered\", \"등록된 네이티브 Hermes cron 작업이 없습니다\")}\nweb/src/views/SchedulerView.tsx:998:                      setScheduleType(e.target.value as \"interval\" | \"cron\" | \"once\")\nweb/src/views/SchedulerView.tsx:1003:                    <option value=\"cron\">{tr(\"Cron (fixed time)\", \"Cron (고정 시각)\")}</option>\nweb/src/views/SchedulerView.tsx:1023:                ) : scheduleType === \"cron\" ? (\nweb/src/views/SchedulerView.tsx:1026:                      {tr(\"Cron Expression\", \"Cron 표현식\")}\nweb/src/views/SchedulerView.tsx:1029:                      aria-label={tr(\"Cron Expression\", \"Cron 표현식\")}\nweb/src/views/SchedulerView.tsx:1030:                      value={cronExpr}\nweb/src/views/SchedulerView.tsx:1031:                      onChange={(e) => setCronExpr(e.target.value)}\nweb/src/views/SchedulerView.tsx:1099:              {scheduleType === \"cron\" && (\nweb/src/views/SchedulerView.tsx:1101:                  {CRON_PRESETS.map((p) => (\nweb/src/views/SchedulerView.tsx:1105",
+          "durationMs": 97,
+          "isError": false
+        },
+        {
+          "id": "toolu_01RdEHXTGyAnC1XJLvgtVFpE",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/bench/runs/t2-braid-code; sed -n 1,240p server/services/scheduler.ts; echo ----; sed -n 1210,1320p server/index.ts; echo ---- HOME; sed -n 75,160p web/src/views/HomeView.tsx; echo ---- SV; sed -n 55,90p web/src/views/SchedulerView.tsx; sed -n 240,265p web/src/views/SchedulerView.tsx; sed -n 1020,1110p web/src/views/SchedulerView.tsx",
+            "description": "Read scheduler, API routes and web cron code"
+          },
+          "status": "done",
+          "output": "import type { OrchestratorDB } from \"../db.js\";\nimport type { ExecutionRunner } from \"./runner.js\";\nimport type { ScheduleItem } from \"../types.js\";\nimport { execQuick, resolveBinary } from \"../adapters/base.js\";\n\nfunction parseField(expr: string, min: number, max: number, allowSevenAsZero = false): Set<number> {\n  const result = new Set<number>();\n  const parts = expr.split(\",\");\n  if (parts.length === 0) return result;\n\n  const normalizeVal = (raw: string): number | null => {\n    if (!/^\\d+$/.test(raw)) return null;\n    const n = Number(raw);\n    if (allowSevenAsZero && n === 7) return 0;\n    if (n < min || n > max) return null;\n    return n;\n  };\n\n  for (const part of parts) {\n    const trimmed = part.trim();\n    if (!trimmed) return new Set();\n    const slashParts = trimmed.split(\"/\");\n    if (slashParts.length > 2) return new Set();\n    const [rangePart, stepPart] = slashParts;\n\n    let step = 1;\n    if (stepPart !== undefined) {\n      if (!/^\\d+$/.test(stepPart)) return new Set();\n      step = Number(stepPart);\n      if (step < 1) return new Set();\n    }\n\n    if (rangePart === \"*\") {\n      for (let v = min; v <= max; v += step) result.add(v);\n    } else if (rangePart.includes(\"-\")) {\n      const bounds = rangePart.split(\"-\");\n      if (bounds.length !== 2) return new Set();\n      const a = normalizeVal(bounds[0]);\n      const b = normalizeVal(bounds[1]);\n      if (a === null || b === null || a > b) return new Set();\n      for (let v = a; v <= b; v += step) result.add(v);\n    } else {\n      const v = normalizeVal(rangePart);\n      if (v === null) return new Set();\n      result.add(v);\n    }\n  }\n  return result;\n}\n\nexport function validateCronExpr(expr: string): boolean {\n  const parts = expr.trim().split(/\\s+/);\n  if (parts.length !== 5) return false;\n  const mins = parseField(parts[0], 0, 59);\n  const hours = parseField(parts[1], 0, 23);\n  const doms = parseField(parts[2], 1, 31);\n  const mons = parseField(parts[3], 1, 12);\n  const dows = parseField(parts[4], 0, 6, true);\n  return mins.size > 0 && hours.size > 0 && doms.size > 0 && mons.size > 0 && dows.size > 0;\n}\n\nexport function computeNextCronRun(expr: string, fromMs = Date.now()): number | null {\n  const parts = expr.trim().split(/\\s+/);\n  if (parts.length !== 5) return null;\n\n  const mins = parseField(parts[0], 0, 59);\n  const hours = parseField(parts[1], 0, 23);\n  const doms = parseField(parts[2], 1, 31);\n  const mons = parseField(parts[3], 1, 12);\n  const dows = parseField(parts[4], 0, 6, true);\n  if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;\n\n  const cursor = new Date(fromMs);\n  cursor.setSeconds(0, 0);\n  cursor.setMinutes(cursor.getMinutes() + 1);\n\n  const limit = 366 * 24 * 60;\n  for (let i = 0; i < limit; i++) {\n    if (\n      mons.has(cursor.getMonth() + 1) &&\n      doms.has(cursor.getDate()) &&\n      dows.has(cursor.getDay()) &&\n      hours.has(cursor.getHours()) &&\n      mins.has(cursor.getMinutes())\n    ) {\n      return cursor.getTime();\n    }\n    cursor.setMinutes(cursor.getMinutes() + 1);\n  }\n  return null;\n}\n\nfunction parseHm(hm: string | null | undefined): number | null {\n  if (!hm) return null;\n  const m = hm.trim().match(/^(\\d{1,2}):(\\d{2})$/);\n  if (!m) return null;\n  const h = Number(m[1]);\n  const min = Number(m[2]);\n  if (h < 0 || h > 23 || min < 0 || min > 59) return null;\n  return h * 60 + min;\n}\n\n/**\n * Computes exact rolling next execution timestamp: `fromMs + intervalMinutes * 60_000`,\n * optionally clamped into the configured daily active window (e.g. \"07:00\" ~ \"23:00\").\n * Ideal for rolling 5-hour quota window renewals (e.g. 302 min = 5h 2m after last send).\n */\nexport function computeNextIntervalRun(\n  intervalMinutes: number,\n  fromMs = Date.now(),\n  activeWindowStart?: string | null,\n  activeWindowEnd?: string | null\n): number {\n  const safeFrom = Number.isFinite(fromMs) ? fromMs : Date.now();\n  const finiteInterval = Number.isFinite(intervalMinutes) ? intervalMinutes : 60;\n  const safeInterval = Math.max(1, Math.min(43_200, Math.round(finiteInterval)));\n  const candidate = new Date(safeFrom + safeInterval * 60_000);\n\n  const startMin = parseHm(activeWindowStart);\n  const endMin = parseHm(activeWindowEnd);\n  if (startMin === null || endMin === null || startMin === endMin) {\n    return candidate.getTime();\n  }\n\n  const curMin = candidate.getHours() * 60 + candidate.getMinutes();\n\n  if (startMin < endMin) {\n    // Daytime window (e.g. 07:00 - 23:00)\n    if (curMin < startMin) {\n      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n    } else if (curMin >= endMin) {\n      candidate.setDate(candidate.getDate() + 1);\n      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n    }\n  } else {\n    // Overnight window (e.g. 22:00 - 06:00)\n    if (curMin >= endMin && curMin < startMin) {\n      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n    }\n  }\n\n  return candidate.getTime();\n}\n\nexport function computeNextRunForSchedule(sch: Pick<\n  ScheduleItem,\n  \"scheduleType\" | \"cronExpr\" | \"intervalMinutes\" | \"activeWindowStart\" | \"activeWindowEnd\" | \"runAt\"\n>, fromMs = Date.now()): number | null {\n  if (sch.scheduleType === \"interval\" && sch.intervalMinutes && sch.intervalMinutes > 0) {\n    return computeNextIntervalRun(\n      sch.intervalMinutes,\n      fromMs,\n      sch.activeWindowStart,\n      sch.activeWindowEnd\n    );\n  }\n  if (sch.scheduleType === \"cron\" && sch.cronExpr) {\n    return computeNextCronRun(sch.cronExpr, fromMs);\n  }\n  if (sch.scheduleType === \"once\") {\n    return sch.runAt ?? null;\n  }\n  return null;\n}\n\nexport class SchedulerService {\n  private timer: NodeJS.Timeout | null = null;\n  private readonly runningIds = new Set<string>();\n\n  constructor(\n    private readonly db: OrchestratorDB,\n    private readonly runner: ExecutionRunner\n  ) {}\n\n  start(): void {\n    if (this.timer) return;\n    for (const s of this.db.listSchedules()) {\n      if (s.enabled && !s.nextRunAt) {\n        const next = computeNext",
+          "durationMs": 53,
+          "isError": false
+        },
+        {
+          "id": "toolu_01CbHZNNRkcUa9p9KAYkARKS",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/bench/runs/t2-braid-code; grep -nE \"schedule|Schedule|computeNext|validateCron\" server/mcp-bridge.ts scripts/braid-cli.ts | head -30; echo ---; cat package.json; sed -n 155,185p tests/core.test.ts; sed -n 95,135p tests/stress-edge.test.ts; cat .braid/KNOWLEDGE_BASE.md .braid/graphify/GRAPH_REPORT.md 2>/dev/null | grep -i -E \"cron|schedul\"; echo ---; grep -rnE \"cron|Cron\" docs/feature-map.yaml FEATURE_MAP.md scripts web/src/lib | head",
+            "description": "Check other entry points, tests and scripts"
+          },
+          "status": "done",
+          "output": "server/mcp-bridge.ts:353:      scheduleId: null,\n---\n{\n  \"name\": \"braid\",\n  \"version\": \"0.4.0\",\n  \"license\": \"MIT\",\n  \"repository\": {\n    \"type\": \"git\",\n    \"url\": \"https://github.com/Hong-Iron/braid.git\"\n  },\n  \"description\": \"Hit a usage limit mid-task? Switch to another coding CLI (Claude Code, Codex, Antigravity, Hermes) and keep the context.\",\n  \"type\": \"module\",\n  \"engines\": {\n    \"node\": \">=22.13.0\"\n  },\n  \"scripts\": {\n    \"dev\": \"concurrently -n server,web -c cyan,magenta \\\"npm run dev:server\\\" \\\"npm run dev:web\\\"\",\n    \"dev:server\": \"tsx watch server/index.ts\",\n    \"dev:web\": \"vite --config web/vite.config.ts\",\n    \"build\": \"npm run build:web && npm run build:server\",\n    \"build:web\": \"vite build --config web/vite.config.ts\",\n    \"build:server\": \"tsc -p tsconfig.server.json\",\n    \"build:exe\": \"npm run build:web && tsx scripts/build-exe.ts\",\n    \"build:desktop\": \"npm run build:web && tsx scripts/build-desktop.ts\",\n    \"desktop\": \"npm run build:web && esbuild desktop/main.ts --bundle --platform=node --format=cjs --external:electron --external:bufferutil --external:utf-8-validate --outfile=dist/desktop/main.cjs --log-override:empty-import-meta=silent && electron dist/desktop/main.cjs\",\n    \"start\": \"node dist/server/index.js\",\n    \"mcp-bridge\": \"tsx server/mcp-bridge.ts\",\n    \"test\": \"tsx --test tests/core.test.ts\",\n    \"typecheck\": \"tsc -p tsconfig.json --noEmit\",\n    \"verify\": \"npm run typecheck && tsx scripts/braid-cli.ts verify\",\n    \"verify:arch\": \"tsx scripts/braid-cli.ts verify:arch\",\n    \"verify:feature-map\": \"tsx scripts/braid-cli.ts verify:feature-map\",\n    \"verify:pbt\": \"tsx --test tests/pbt.test.ts\",\n    \"verify:stress\": \"tsx --test tests/stress-edge.test.ts\",\n    \"verify:formal\": \"tsx scripts/braid-cli.ts verify:formal\",\n    \"benchmark\": \"tsx scripts/benchmark-compare.ts\",\n    \"cli\": \"tsx scripts/braid-cli.ts\"\n  },\n  \"dependencies\": {\n    \"cors\": \"^2.8.5\",\n    \"express\": \"^5.1.0\",\n    \"lucide-react\": \"^0.511.0\",\n    \"react\": \"^19.1.0\",\n    \"react-dom\": \"^19.1.0\",\n    \"ws\": \"^8.18.2\"\n  },\n  \"devDependencies\": {\n    \"@electron/packager\": \"^20.3.1\",\n    \"@tailwindcss/vite\": \"^4.1.8\",\n    \"@types/cors\": \"^2.8.18\",\n    \"@types/express\": \"^5.0.2\",\n    \"@types/node\": \"^22.15.29\",\n    \"@types/react\": \"^19.1.6\",\n    \"@types/react-dom\": \"^19.1.5\",\n    \"@types/ws\": \"^8.18.1\",\n    \"@vitejs/plugin-react\": \"^4.5.2\",\n    \"concurrently\": \"^9.1.2\",\n    \"electron\": \"^45.7.0\",\n    \"esbuild\": \"^0.28.2\",\n    \"fast-check\": \"^4.11.0\",\n    \"tailwindcss\": \"^4.1.8\",\n    \"tsx\": \"^4.19.4\",\n    \"typescript\": \"^5.8.3\",\n    \"vite\": \"^6.3.5\"\n  }\n}\n    assert.ok(meta.tokensSaved > 0);\n    assert.ok(meta.packet.includes(\"HERMES → CLAUDE\"));\n  } finally {\n    fs.rmSync(dir, { recursive: true, force: true });\n  }\n});\n\ntest(\"Cron parser validates expressions and computes accurate next execution times\", () => {\n  assert.equal(validateCronExpr(\"0 9 * * *\"), true);\n  assert.equal(validateCronExpr(\"*/15 8-18 * * 1-5\"), true);\n  assert.equal(validateCronExpr(\"bad cron\"), false);\n\n  const base = new Date(\"2026-12-13T08:10:00\").getTime();\n  const next = computeNextCronRun(\"0 9 * * *\", base);\n  assert.ok(next !== null);\n  const d = new Date(next!);\n  assert.equal(d.getHours(), 9);\n  assert.equal(d.getMinutes(), 0);\n});\n\ntest(\"MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls\", async () => {\n  const initReply = await handleRpcMessage(\n    JSON.stringify({ jsonrpc: \"2.0\", id: 1, method: \"initialize\", params: {} })\n  );\n  assert.equal((initReply?.result as { serverInfo?: { name?: string } })?.serverInfo?.name, \"braid-bridge\");\n\n  const listReply = await handleRpcMessage(\n    JSON.stringify({ jsonrpc: \"2.0\", id: 2, method: \"tools/list\", params: {} })\n  );\n  const tools = (listReply?.result as { tools: Array<{ name: string }> }).tools;\n  assert.ok(tools.some((t) => t.name === \"braid_delegate\"));\n  );\n\n  // Cron adversarial expressions\n  const badCrons = [\n    \"\",\n    \"* * *\",\n    \"* * * * * *\",\n    \"*/0 * * * *\",\n    \"99 99 99 99 99\",\n    \"5-2 * * * *\",\n    \"abc * * * *\",\n    \"0 0 31 2 *\", // Feb 31 never exists\n  ];\n  for (const expr of badCrons) {\n    const valid = validateCronExpr(expr);\n    if (expr === \"0 0 31 2 *\") {\n      // Syntax parses, but next run must cleanly return null without hanging\n      const next = computeNextCronRun(expr, Date.UTC(2026, 0, 1));\n      assert.equal(next, null);\n    } else if (expr === \"*/0 * * * *\" || expr === \"5-2 * * * *\" || expr === \"abc * * * *\" || expr === \"99 99 99 99 99\") {\n      assert.equal(valid, false, `Expected invalid cron: ${expr}`);\n    }\n  }\n  // Standard POSIX Sunday = 7 should work seamlessly\n  assert.equal(validateCronExpr(\"0 9 * * 7\"), true);\n  const sunRun = computeNextCronRun(\"0 9 * * 7\", Date.UTC(2026, 4, 15, 0, 0));\n  assert.ok(sunRun !== null);\n  assert.equal(new Date(sunRun).getDay(), 0);\n});\n\ntest(\"STRESS 3: Knowledge block parser & 300-entry compounding retrieval stays bounded, fast, and crash-free\", () => {\n  // Fuzz arbitrary markdown inputs with colons, URLs, CRLF, and malformed blocks\n  fc.assert(\n    fc.property(fc.string({ maxLength: 600 }), fc.string({ maxLength: 200 }), (prefix, body) => {\n      const sample = `${prefix}\\n\\`\\`\\`braid-knowledge\\n${body}\\n\\`\\`\\``;\n      const res = parseStructuredKnowledgeBlock(sample);\n      assert.equal(typeof res.cleanedText, \"string\");\n    }),\n    { numRuns: 1000 }\n  );\n\n---",
+          "durationMs": 68,
+          "isError": false
+        },
+        {
+          "id": "toolu_013RBxmSMuF5vQVP4EZjRU6A",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/bench/runs/t2-braid-code; cat tsconfig.json tsconfig.server.json web/vite.config.ts; grep -rnE \"from \\\"(\\.\\./)+(\\.\\./)?server|from \\\"\\.\\./\\.\\./\\.\\./server\" web/src tests | head; ls node_modules | head -3; cat .github/workflows/ci.yml; ls .braid 2>/dev/null; sed -n 1,30p tests/core.test.ts; grep -n \"scheduler\" docs/feature-map.yaml",
+            "description": "Check build config for code sharing and CI"
+          },
+          "status": "done",
+          "output": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2023\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"lib\": [\"ES2023\", \"DOM\", \"DOM.Iterable\"],\n    \"jsx\": \"react-jsx\",\n    \"strict\": true,\n    \"skipLibCheck\": true,\n    \"esModuleInterop\": true,\n    \"resolveJsonModule\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"server/**/*\", \"web/src/**/*\", \"tests/**/*\", \"desktop/**/*\", \"scripts/build-*.ts\"]\n}\n{\n  \"compilerOptions\": {\n    \"target\": \"ES2023\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\"ES2023\"],\n    \"outDir\": \"dist/server\",\n    \"rootDir\": \"server\",\n    \"strict\": true,\n    \"skipLibCheck\": true,\n    \"esModuleInterop\": true,\n    \"resolveJsonModule\": true,\n    \"sourceMap\": true\n  },\n  \"include\": [\"server/**/*\"]\n}\nimport { defineConfig } from \"vite\";\nimport react from \"@vitejs/plugin-react\";\nimport tailwindcss from \"@tailwindcss/vite\";\nimport path from \"node:path\";\n\nexport default defineConfig({\n  root: path.resolve(__dirname),\n  plugins: [react(), tailwindcss()],\n  server: {\n    port: 5173,\n    proxy: {\n      \"/api\": {\n        target: \"http://127.0.0.1:4310\",\n        changeOrigin: true,\n      },\n      \"/ws\": {\n        target: \"ws://127.0.0.1:4310\",\n        ws: true,\n      },\n    },\n  },\n  build: {\n    outDir: path.resolve(__dirname, \"../dist/web\"),\n    emptyOutDir: true,\n  },\n});\ntests/pbt.test.ts:8:} from \"../server/services/router.js\";\ntests/pbt.test.ts:13:} from \"../server/services/scheduler.js\";\ntests/pbt.test.ts:22:import type { HarnessId, TaskPurpose } from \"../server/types.js\";\ntests/core.test.ts:8:import { OrchestratorDB } from \"../server/db.js\";\ntests/core.test.ts:9:import { AdapterRegistry } from \"../server/adapters/index.js\";\ntests/core.test.ts:14:} from \"../server/services/router.js\";\ntests/core.test.ts:15:import { HandoffService } from \"../server/services/handoff.js\";\ntests/core.test.ts:20:} from \"../server/services/scheduler.js\";\ntests/core.test.ts:21:import { handleRpcMessage } from \"../server/mcp-bridge.js\";\ntests/core.test.ts:22:import { createBraidServer } from \"../server/index.js\";\nls: node_modules: No such file or directory\nname: CI\n\non:\n  push:\n    branches: [main]\n  pull_request:\n\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n          cache: npm\n      - run: npm ci\n      - run: npm run typecheck\n      - run: npm run build\n      - run: npm run verify:arch\n      - run: npm run verify:feature-map\n      - run: npm test\n      - run: npm run verify:pbt\n      - run: npm run verify:stress\n      - run: npm run verify:formal\nimport test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport fs from \"node:fs\";\nimport os from \"node:os\";\nimport path from \"node:path\";\nimport http from \"node:http\";\nimport type { AddressInfo } from \"node:net\";\nimport { OrchestratorDB } from \"../server/db.js\";\nimport { AdapterRegistry } from \"../server/adapters/index.js\";\nimport {\n  SmartRouter,\n  classifyPromptPurpose,\n  estimateCostUsd,\n} from \"../server/services/router.js\";\nimport { HandoffService } from \"../server/services/handoff.js\";\nimport {\n  computeNextCronRun,\n  computeNextIntervalRun,\n  validateCronExpr,\n} from \"../server/services/scheduler.js\";\nimport { handleRpcMessage } from \"../server/mcp-bridge.js\";\nimport { createBraidServer } from \"../server/index.js\";\nimport { runArchitectureLint } from \"../server/services/arch-lint.js\";\nimport { verifyFeatureMap, scaffoldFeatureMap } from \"../server/services/feature-map.js\";\nimport { runFormalVerification } from \"../server/services/formal-verify.js\";\nimport {\n  KnowledgeJournalService,\n  parseStructuredKnowledgeBlock,\n} from \"../server/services/knowledge.js\";\nimport {\n71:  - id: scheduler\n86:      - \"server/services/scheduler.ts\"",
+          "durationMs": 54,
+          "isError": false
+        },
+        {
+          "id": "toolu_01SDzGY1nwFdBmtbckz7JAo2",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/bench/runs/t2-braid-code; grep -nE \"web/|server/|forbid|rule\" server/services/arch-lint.ts | head -40; sed -n 68,95p docs/feature-map.yaml; grep -n \"function toLocalIsoDate\" -A6 web/src/views/HomeView.tsx; sed -n 455,500p tests/core.test.ts",
+            "description": "Check architecture rules and existing API test"
+          },
+          "status": "done",
+          "output": "6:  ruleId: string;\n29:  rules: ArchLintRuleSummary[];\n53:  forbiddenTargetPrefix: string;\n60:    fromPrefix: \"web/\",\n61:    forbiddenTargetPrefix: \"server/\",\n62:    reason: \"프론트엔드(web/)가 백엔드(server/) 모듈을 직접 import할 수 없습니다.\",\n64:      \"공유 타입은 web/src/types.ts에 선언하고, 런타임 데이터는 REST/WebSocket API(web/src/lib/api.ts)를 통해 호출하세요.\",\n67:    fromPrefix: \"server/\",\n68:    forbiddenTargetPrefix: \"web/\",\n69:    reason: \"백엔드(server/)가 프론트엔드(web/) 모듈을 직접 import할 수 없습니다.\",\n71:      \"서버 공용 로직은 server/services/ 또는 server/types.ts로 이동해 단방향 경계를 유지하세요.\",\n74:    fromPrefix: \"server/adapters/\",\n75:    forbiddenTargetPrefix: \"server/services/\",\n76:    reason: \"하네스 어댑터(server/adapters/)는 순수 실행 드라이버로 상위 서비스(server/services/)에 의존하면 안 됩니다.\",\n78:      \"어댑터는 server/types.ts와 server/adapters/base.ts만 참조하고, 오케스트레이션 로직은 server/services/에 두세요.\",\n81:    fromPrefix: \"server/adapters/\",\n82:    forbiddenTargetPrefix: \"server/db\",\n83:    reason: \"하네스 어댑터(server/adapters/)가 SQLite DB(server/db.ts)에 직접 접근할 수 없습니다.\",\n88:    fromPrefix: \"web/src/components/\",\n89:    forbiddenTargetPrefix: \"web/src/views/\",\n90:    reason: \"재사용 UI 컴포넌트(web/src/components/)가 상위 뷰(web/src/views/)에 역의존할 수 없습니다.\",\n92:      \"상위 뷰 의존 데이터를 props 콜백으로 전달받거나 공용 헬퍼를 web/src/lib/로 추출하세요.\",\n95:    fromPrefix: \"web/src/lib/\",\n96:    forbiddenTargetPrefix: \"web/src/views/\",\n97:    reason: \"유틸리티 계층(web/src/lib/)은 UI 뷰(web/src/views/)를 import할 수 없습니다.\",\n99:      \"순수 함수/클라이언트 유틸리티만 web/src/lib/에 배치하고 타입은 web/src/types.ts에서 가져오세요.\",\n102:    fromPrefix: \"web/src/lib/\",\n103:    forbiddenTargetPrefix: \"web/src/components/\",\n104:    reason: \"유틸리티 계층(web/src/lib/)은 UI 컴포넌트(web/src/components/)를 import할 수 없습니다.\",\n106:      \"UI 의존성이 없는 순수 유틸리티만 web/src/lib/에 유지하세요.\",\n164:    // Skip test files and this linter definition file itself from production lint rules\n191:          ruleId: \"safety/no-escape-hatch-comments\",\n205:      (rel.startsWith(\"web/src/views/\") || rel.startsWith(\"web/src/components/\")) &&\n213:          ruleId: \"ui/no-hardcoded-dark-surface\",\n229:          ruleId: \"security/no-unsafe-exec-or-html\",\n235:            \"JSX 렌더링 또는 web/src/components/MarkdownView.tsx 컴포넌트를 사용해 안전하게 렌더링하세요.\",\n238:      if (rel.startsWith(\"server/\")) {\n243:            ruleId: \"security/no-unsafe-exec-or-html\",\n249:              \"server/adapters/base.ts의 execQuick(bin, args[]) 또는 spawnLineStream(bin, args[])처럼 인자 배열 기반 실행 유틸리티를 사용하세요.\",\n258:            ruleId: \"security/no-secret-file-read\",\n    keyStates:\n      - \"backlog -> running -> review -> done | failed\"\n\n  - id: scheduler\n    name: \"예약 스케줄러 & 5시간 롤링 윈도우 리뉴얼\"\n    shortcut: \"Cmd+3\"\n    entryComponent: \"web/src/views/SchedulerView.tsx\"\n    relatedComponents:\n      - \"web/src/components/ModelSelect.tsx\"\n    apiEndpoints:\n      - \"GET /api/schedules\"\n      - \"POST /api/schedules\"\n      - \"POST /api/schedules/presets/five-hour\"\n      - \"PATCH /api/schedules/:id\"\n      - \"POST /api/schedules/:id/run\"\n      - \"GET /api/schedules/logs\"\n      - \"GET /api/schedules/targets\"\n    coreServices:\n      - \"server/services/scheduler.ts\"\n      - \"server/services/runner.ts\"\n    keyStates:\n      - \"enabled -> due -> running -> rescheduled(now + intervalMinutes, activeWindow)\"\n\n  - id: telemetry\n    name: \"토큰 · 비용 분석 & 일일 예산 가드\"\n    shortcut: \"Cmd+4\"\n    entryComponent: \"web/src/views/TelemetryView.tsx\"\n    relatedComponents:\n51:function toLocalIsoDate(date: Date): string {\n52-  const yyyy = date.getFullYear();\n53-  const mm = String(date.getMonth() + 1).padStart(2, \"0\");\n54-  const dd = String(date.getDate()).padStart(2, \"0\");\n55-  return `${yyyy}-${mm}-${dd}`;\n56-}\n57-\n      method: \"POST\",\n      headers: { \"Content-Type\": \"application/json\" },\n      body: JSON.stringify({ prompt: \"이 파일 구조를 탐색해서 정리해줘\", harness: \"auto\" }),\n    });\n    assert.equal(routeRes.status, 200);\n    const decision = (await routeRes.json()) as { purpose: string; harness: string };\n    assert.equal(decision.purpose, \"explore\");\n\n    const schRes = await fetch(`${base}/api/schedules`, {\n      method: \"POST\",\n      headers: { \"Content-Type\": \"application/json\" },\n      body: JSON.stringify({\n        projectId: projects[0].id,\n        name: \"Daily Health\",\n        scheduleType: \"cron\",\n        cronExpr: \"0 9 * * *\",\n        harness: \"hermes\",\n        prompt: \"Check repo\",\n      }),\n    });\n    assert.equal(schRes.status, 201);\n\n    const telRes = await fetch(`${base}/api/telemetry/overview?days=7`);\n    assert.equal(telRes.status, 200);\n\n    const sessRes = await fetch(`${base}/api/sessions`);\n    assert.equal(sessRes.status, 200);\n    assert.ok(Array.isArray(await sessRes.json()));\n\n    const delRes = await fetch(`${base}/api/threads/${thr.id}`, { method: \"DELETE\" });\n    assert.equal(delRes.status, 200);\n  } finally {\n    scheduler.stop();\n    await new Promise<void>((resolve) => server.close(() => resolve()));\n    fs.rmSync(dir, { recursive: true, force: true });\n  }\n});\n\ntest(\"Session deliverable inspector API extracts goal, final output, files, commands, tool breakdown, turns, and sub-sessions\", async () => {\n  const dir = makeTempDir();\n  const { server, scheduler, db } = createBraidServer({ dataDir: dir, startScheduler: false });\n\n  await new Promise<void>((resolve) => server.listen(0, \"127.0.0.1\", resolve));\n  const port = (server.address() as AddressInfo).port;\n  const base = `http://127.0.0.1:${port}`;",
+          "durationMs": 59,
+          "isError": false
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 10,
+      "outputTokens": 4888,
+      "cacheReadTokens": 254684,
+      "costUsd": 0.2847244,
+      "durationMs": 39060,
+      "status": "done",
+      "createdAt": 1797190033019
+    },
+    {
+      "id": "msg_525f07141dae405d",
+      "threadId": "thr_8c4a03069b84f2e5",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Step 2 of 2: implement the change from step 1 and add the tests to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797190074199
+    },
+    {
+      "id": "msg_aea6617aba0c5982",
+      "threadId": "thr_8c4a03069b84f2e5",
+      "role": "handoff",
+      "harness": "agy",
+      "model": "pro",
+      "content": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nFeature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@wee\n\n### Recent Context (Distilled)\n- **User**: Feature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@weekly = Sunday 00:00). Anything else starting with @ (for exam\n- **claude** [tools: Bash]: Investigation only: I edited no files and ran no code or tests, so the findings below come from reading the source. ## Cause Nothing expands macros. Each place that reads a cron expression splits it on whitespace and requires exactly 5 fields, so `@daily` is a single field and gets rejected. | Location | What happens with `@daily` today | |---|---| | `valida\n- **User**: Step 2 of 2: implement the change from step 1 and add the tests to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": {
+        "fromHarness": "claude",
+        "toHarness": "agy",
+        "fromModel": "sonnet",
+        "toModel": "pro",
+        "compressor": "deterministic",
+        "rawEstimatedTokens": 1218,
+        "compressedTokens": 464,
+        "tokensSaved": 754,
+        "packet": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nFeature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@wee\n\n### Recent Context (Distilled)\n- **User**: Feature request: Braid schedules accept only 5-field cron expressions. Add support for the standard macros @yearly, @annually, @monthly, @weekly, @daily, @midnight and @hourly wherever this repository validates or evaluates a cron expression, so each behaves exactly like its 5-field equivalent (@weekly = Sunday 00:00). Anything else starting with @ (for exam\n- **claude** [tools: Bash]: Investigation only: I edited no files and ran no code or tests, so the findings below come from reading the source. ## Cause Nothing expands macros. Each place that reads a cron expression splits it on whitespace and requires exactly 5 fields, so `@daily` is a single field and gets rejected. | Location | What happens with `@daily` today | |---|---| | `valida\n- **User**: Step 2 of 2: implement the change from step 1 and add the tests to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.",
+        "touchedFiles": []
+      },
+      "inputTokens": 464,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797190078469
+    },
+    {
+      "id": "msg_7281df5936978733",
+      "threadId": "thr_8c4a03069b84f2e5",
+      "role": "assistant",
+      "harness": "agy",
+      "model": "pro",
+      "content": "Added support for the 7 standard cron macros (`@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`) across both the server scheduler and the web calendar matcher, rejecting any other `@`-prefixed expression.\n\n### Summary of Changes\n- **[scheduler.ts](file://<scratch>/bench/runs/t2-braid-code/server/services/scheduler.ts#L51-L92)**: Added `CRON_MACROS`, `expandCronExpr`, and a shared `splitCronFields` helper used by both `validateCronExpr` and `computeNextCronRun`. Each standard macro expands to its 5-field equivalent (`@weekly` → `0 0 * * 0`), while any other `@`-prefixed string (e.g. `@reboot`, `@unknown`, `@daily extra`, prototype keys) is rejected.\n- **[cron.ts](file://<scratch>/bench/runs/t2-braid-code/web/src/lib/cron.ts#L1-L39)**: Added the frontend counterpart (`CRON_MACROS`, `expandCronExpr`, `cronMatchesDate`) in `web/src/lib/` to preserve the `arch-lint` `web/ ↛ server/` boundary.\n- **[HomeView.tsx](file://<scratch>/bench/runs/t2-braid-code/web/src/views/HomeView.tsx#L91-L110)**: Updated `scheduleRunsOnDate` to delegate cron date matching to `cronMatchesDate` so macro-based schedules render accurately on the calendar.\n- **[core.test.ts](file://<scratch>/bench/runs/t2-braid-code/tests/core.test.ts#L180-L243)**: Added unit tests verifying all 7 macros match their 5-field equivalents across multiple timestamps (including `@weekly` → Sunday 00:00), rejection of unsupported `@` inputs, server/web macro table parity (`WEB_CRON_MACROS` vs `SERVER_CRON_MACROS`), `cronMatchesDate` calendar behavior, and `POST`/`PATCH /api/schedules` API handling.\n\n*(Note: No commands or tests were executed in this session per instructions.)*",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "agy_step_2",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/services/scheduler.ts"
+          },
+          "status": "done",
+          "durationMs": 1509,
+          "isError": false
+        },
+        {
+          "id": "agy_step_3",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/.braid/graphify/GRAPH_REPORT.md"
+          },
+          "status": "error",
+          "output": "file does not exist",
+          "durationMs": 1194,
+          "isError": true
+        },
+        {
+          "id": "agy_step_4",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/services/scheduler.test.ts"
+          },
+          "status": "error",
+          "output": "file does not exist",
+          "durationMs": 949,
+          "isError": true
+        },
+        {
+          "id": "agy_step_5",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/src/views/HomeView.tsx"
+          },
+          "status": "done",
+          "durationMs": 554,
+          "isError": false
+        },
+        {
+          "id": "agy_step_7",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/package.json"
+          },
+          "status": "done",
+          "durationMs": 1364,
+          "isError": false
+        },
+        {
+          "id": "agy_step_8",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/routes/schedules.ts"
+          },
+          "status": "error",
+          "output": "file does not exist",
+          "durationMs": 1027,
+          "isError": true
+        },
+        {
+          "id": "agy_step_9",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/index.ts"
+          },
+          "status": "done",
+          "durationMs": 717,
+          "isError": false
+        },
+        {
+          "id": "agy_step_10",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/package.json"
+          },
+          "status": "error",
+          "output": "file does not exist",
+          "durationMs": 516,
+          "isError": true
+        },
+        {
+          "id": "agy_step_12",
+          "name": "read_file",
+          "input": {
+            "EndLine": 800,
+            "Path": "<scratch>/bench/runs/t2-braid-code/tests/core.test.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 1550,
+          "isError": false
+        },
+        {
+          "id": "agy_step_13",
+          "name": "read_file",
+          "input": {
+            "EndLine": 1600,
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/index.ts",
+            "StartLine": 801
+          },
+          "status": "done",
+          "durationMs": 1221,
+          "isError": false
+        },
+        {
+          "id": "agy_step_14",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/tsconfig.json"
+          },
+          "status": "done",
+          "durationMs": 910,
+          "isError": false
+        },
+        {
+          "id": "agy_step_15",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/tsconfig.server.json"
+          },
+          "status": "done",
+          "durationMs": 699,
+          "isError": false
+        },
+        {
+          "id": "agy_step_17",
+          "name": "read_file",
+          "input": {
+            "EndLine": 200,
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/services/arch-lint.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 1868,
+          "isError": false
+        },
+        {
+          "id": "agy_step_18",
+          "name": "read_file",
+          "input": {
+            "EndLine": 250,
+            "Path": "<scratch>/bench/runs/t2-braid-code/tests/pbt.test.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 1527,
+          "isError": false
+        },
+        {
+          "id": "agy_step_19",
+          "name": "read_file",
+          "input": {
+            "EndLine": 250,
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/src/views/SchedulesView.tsx",
+            "StartLine": 1
+          },
+          "status": "error",
+          "output": "file does not exist",
+          "durationMs": 1050,
+          "isError": true
+        },
+        {
+          "id": "agy_step_20",
+          "name": "read_file",
+          "input": {
+            "EndLine": 100,
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/src/lib/format.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 761,
+          "isError": false
+        },
+        {
+          "id": "agy_step_22",
+          "name": "read_file",
+          "input": {
+            "EndLine": 100,
+            "Path": "<scratch>/bench/runs/t2-braid-code/tests/stress-edge.test.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 951,
+          "isError": false
+        },
+        {
+          "id": "agy_step_23",
+          "name": "read_file",
+          "input": {
+            "EndLine": 100,
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/vite.config.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 635,
+          "isError": false
+        },
+        {
+          "id": "agy_step_25",
+          "name": "read_file",
+          "input": {
+            "EndLine": 145,
+            "Path": "<scratch>/bench/runs/t2-braid-code/tests/stress-edge.test.ts",
+            "StartLine": 97
+          },
+          "status": "done",
+          "durationMs": 260,
+          "isError": false
+        },
+        {
+          "id": "agy_step_27",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/services/scheduler.ts"
+          },
+          "status": "done",
+          "durationMs": 4694,
+          "isError": false
+        },
+        {
+          "id": "agy_step_28",
+          "name": "write_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/src/lib/cron.ts"
+          },
+          "status": "done",
+          "durationMs": 2696,
+          "isError": false
+        },
+        {
+          "id": "agy_step_29",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/src/views/HomeView.tsx"
+          },
+          "status": "done",
+          "durationMs": 817,
+          "isError": false
+        },
+        {
+          "id": "agy_step_31",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/tests/core.test.ts"
+          },
+          "status": "done",
+          "durationMs": 684,
+          "isError": false
+        },
+        {
+          "id": "agy_step_33",
+          "name": "read_file",
+          "input": {
+            "EndLine": 125,
+            "Path": "<scratch>/bench/runs/t2-braid-code/server/services/scheduler.ts",
+            "StartLine": 48
+          },
+          "status": "done",
+          "durationMs": 1851,
+          "isError": false
+        },
+        {
+          "id": "agy_step_34",
+          "name": "read_file",
+          "input": {
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/src/lib/cron.ts"
+          },
+          "status": "done",
+          "durationMs": 1558,
+          "isError": false
+        },
+        {
+          "id": "agy_step_35",
+          "name": "read_file",
+          "input": {
+            "EndLine": 120,
+            "Path": "<scratch>/bench/runs/t2-braid-code/web/src/views/HomeView.tsx",
+            "StartLine": 88
+          },
+          "status": "done",
+          "durationMs": 1204,
+          "isError": false
+        },
+        {
+          "id": "agy_step_36",
+          "name": "read_file",
+          "input": {
+            "EndLine": 255,
+            "Path": "<scratch>/bench/runs/t2-braid-code/tests/core.test.ts",
+            "StartLine": 160
+          },
+          "status": "done",
+          "durationMs": 799,
+          "isError": false
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 96973,
+      "outputTokens": 15839,
+      "cacheReadTokens": 549459,
+      "costUsd": 0.170512,
+      "durationMs": 134805,
+      "status": "done",
+      "createdAt": 1797190078470
+    }
+  ],
+  "project": {
+    "id": "proj_26c9da15c0c70969",
+    "name": "t2-braid-code",
+    "path": "<scratch>/bench/runs/t2-braid-code",
+    "description": "",
+    "defaultHarness": "claude",
+    "dailyBudgetUsd": 10,
+    "roleCount": 4,
+    "pipelineCount": 0,
+    "createdAt": 1797190029099,
+    "updatedAt": 1797190029099
+  },
+  "parentThread": null,
+  "subSessions": [],
+  "running": false
+}
