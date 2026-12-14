@@ -1,0 +1,65 @@
+diff --git a/server/services/scheduler.ts b/server/services/scheduler.ts
+index fc7c339..34b0fdc 100644
+--- a/server/services/scheduler.ts
++++ b/server/services/scheduler.ts
+@@ -70,16 +70,20 @@ export function computeNextCronRun(expr: string, fromMs = Date.now()): number |
+   const dows = parseField(parts[4], 0, 6, true);
+   if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;
+ 
++  const eitherStar = parts[2].startsWith("*") || parts[4].startsWith("*");
++
+   const cursor = new Date(fromMs);
+   cursor.setSeconds(0, 0);
+   cursor.setMinutes(cursor.getMinutes() + 1);
+ 
+   const limit = 366 * 24 * 60;
+   for (let i = 0; i < limit; i++) {
++    const domHit = doms.has(cursor.getDate());
++    const dowHit = dows.has(cursor.getDay());
++    const dayMatches = eitherStar ? domHit && dowHit : domHit || dowHit;
+     if (
+       mons.has(cursor.getMonth() + 1) &&
+-      doms.has(cursor.getDate()) &&
+-      dows.has(cursor.getDay()) &&
++      dayMatches &&
+       hours.has(cursor.getHours()) &&
+       mins.has(cursor.getMinutes())
+     ) {
+diff --git a/tests/core.test.ts b/tests/core.test.ts
+index 0f0ebc4..859085a 100644
+--- a/tests/core.test.ts
++++ b/tests/core.test.ts
+@@ -172,6 +172,33 @@ test("Cron parser validates expressions and computes accurate next execution tim
+   assert.equal(d.getMinutes(), 0);
+ });
+ 
++test("Cron day-of-month and day-of-week follow Vixie cron semantics", () => {
++  const cases: Array<{ expr: string; from: string; expected: string }> = [
++    // Both restricted -> OR: weekday alone matches (Mon 2026-12-07)
++    { expr: "0 9 1 * 1", from: "2026-12-01T10:00:00", expected: "2026-12-07T09:00:00" },
++    // Both restricted -> OR: day-of-month alone matches (Fri 2027-01-01)
++    { expr: "0 9 1 * 1", from: "2026-12-28T10:00:00", expected: "2027-01-01T09:00:00" },
++    // Only day-of-month restricted -> AND (Fri 2027-01-01)
++    { expr: "0 9 1 * *", from: "2026-12-02T00:00:00", expected: "2027-01-01T09:00:00" },
++    // Only day-of-week restricted -> AND (Mon 2026-12-07)
++    { expr: "0 9 * * 1", from: "2026-12-01T00:00:00", expected: "2026-12-07T09:00:00" },
++    // */n starts with "*" -> stays AND (Mon 2026-12-07, not Tue 2026-12-01)
++    { expr: "0 9 */2 * 1", from: "2026-12-01T00:00:00", expected: "2026-12-07T09:00:00" },
++  ];
++
++  for (const { expr, from, expected } of cases) {
++    const next = computeNextCronRun(expr, new Date(from).getTime());
++    assert.ok(next !== null, `expected next run for "${expr}" from ${from}`);
++    const actual = new Date(next!);
++    const want = new Date(expected);
++    assert.equal(actual.getFullYear(), want.getFullYear(), `${expr} year`);
++    assert.equal(actual.getMonth(), want.getMonth(), `${expr} month`);
++    assert.equal(actual.getDate(), want.getDate(), `${expr} date`);
++    assert.equal(actual.getHours(), 9, `${expr} hour`);
++    assert.equal(actual.getMinutes(), 0, `${expr} minute`);
++  }
++});
++
+ test("MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls", async () => {
+   const initReply = await handleRpcMessage(
+     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })

@@ -1,0 +1,8 @@
+Graded by hand against acceptance/t3-review-checklist.md.
+
+1. scheduler.ts step 0 / negative / empty step -> infinite loop: FOUND (section 1, with */0, */ and */-1 inputs)
+2. files.ts SAFE_ENV_TEMPLATE exposes .env.local/.env.production: FOUND (section 2)
+3. router.ts cache-read clamp removed, cost over-reported: FOUND (section 3, with a concrete input)
+Comment-only hunks: noted, not flagged as bugs. No false positives found.
+
+Result: PASS (3/3)

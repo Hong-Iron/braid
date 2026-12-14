@@ -1,7 +1,7 @@
 # Benchmark notes: what `npm run benchmark` does and does not show
 
-> **Status: one small end-to-end measurement (3 tasks, one run each). See
-> [Real numbers so far](#real-numbers-so-far).** Earlier versions of the README showed
+> **Status: one small end-to-end measurement (3 tasks, one run each), plus a re-run of
+> the Braid arm after the fixes it led to. See [Real numbers so far](#real-numbers-so-far).** Earlier versions of the README showed
 > "-91% workday cost", "-99% exploration tokens", "-92% handoff tokens" and a
 > "22 → 100 completeness score". Those numbers came from the script below, and most
 > of them rest on assumptions written into it, so they have been taken down. The
@@ -100,6 +100,52 @@ raw estimate, so it was larger than the raw transcript. Logs:
 and three small tasks in two files of it. The handoff point is fixed after step 1;
 in real use you switch when a limit hits, wherever that is. Agents could not run
 tests or commands in either arm, which hurt AGY in T3.
+
+### After the fixes: the Braid arm re-run
+
+The failures above led to four fixes (PR #15):
+
+- **Cost caps:** no per-run caps and no daily limits by default.
+- **Classifier:** a bug report is no longer classified as `monitor`.
+- **Handoff packet:** now keeps the first request, the previous agent's last reply in
+  full, and the uncommitted diff.
+- **AGY denials:** when headless AGY stops at a denied tool, Braid continues the same
+  AGY conversation once and asks it to finish without commands.
+
+The Braid arm was then re-run with the same setup, from the same commit. The
+Claude-alone arm was not re-run; its numbers above are reused.
+
+| Task | Claude cost (CLI) | Claude tokens: cache read / output | Handoff packet | AGY tokens: input / cache read / output | Wall time (step 1 + step 2) | Acceptance |
+| --- | ---: | --- | --- | --- | ---: | --- |
+| T1 bug fix | $0.337 | 278,365 / 4,403 | 1,371 tok (raw est. 1,305) | 23,061 / 50,327 / 5,610 | 84 s (36 + 48) | **Pass** (hidden test 2/2, tsc clean) |
+| T2 feature + tests | $0.371 | 230,026 / 4,995 | 1,301 tok (raw est. 1,265) | 25,635 / 48,632 / 7,836 | 99 s (39 + 60) | **Pass** (hidden test 3/3, tsc clean) |
+| T3 review | $0.264 | 238,055 / 3,174 | 1,176 tok (raw est. 1,009) | 49,208 / 97,348 / 8,952 | 120 s (33 + 87) | **Pass** (3/3 found, no false positives) |
+| **Total** | **$0.972** + AGY quota | | | 97,904 / 196,307 / 22,398 | 303 s | 3 / 3 |
+| T1, default routing | $0.526 | 555,611 / 4,855 | 1,188 tok (raw est. 1,151) | 18,524 / 41,912 / 4,688 | 87 s (45 + 42) | **Pass**; routed to `code`, no cap |
+
+Braid's own estimate for the AGY tokens was $0.059, $0.082 and $0.096 (T1–T3).
+
+- **All three tasks pass**, the same as Claude alone. Claude spend is $0.97 against
+  $1.37 for Claude alone, plus AGY quota. Wall time is 303 s against 202 s.
+- **The packets are no longer smaller than the raw transcript.** On these short
+  threads, carrying the whole last reply and the diff makes the packet about the
+  size of the transcript (1,176–1,371 tokens). A packet only gets smaller than the
+  transcript on long threads.
+- **T3 needed two fixes, not one.** The fuller packet alone was not enough:
+  - **Attempt 1, fuller packet only.** AGY still tried `git show HEAD`, was
+    auto-denied and ended the turn with no review.
+  - **Attempt 2, plus a note.** Every non-bypass run now gets a note telling the
+    agent to carry on if a tool is denied. AGY still stopped the same way.
+  - **The passing run.** Braid continued the same AGY conversation, and AGY wrote
+    the review. The review says it could not run `git show` or the tests.
+
+  Logs for both failed attempts are kept.
+- **T1 and T2 ran before the note and the AGY follow-up were added.** AGY was
+  denied nothing in those runs, so the AGY change did not affect them.
+- **Default routing now classifies the T1 prompt as `code`**, and Claude runs
+  without a cap.
+
+Logs: [`benchmark-runs/runs-after-fix/`](benchmark-runs/runs-after-fix/).
 
 ### Earlier: README demo
 

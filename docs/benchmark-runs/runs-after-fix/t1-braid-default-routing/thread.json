@@ -1,0 +1,366 @@
+{
+  "thread": {
+    "id": "thr_124448176b6fed16",
+    "projectId": "proj_57f4eb0cbcfea50c",
+    "parentThreadId": null,
+    "subagentRole": null,
+    "mergedIntoParentAt": null,
+    "title": "t1-braid-default-routing",
+    "activeHarness": "agy",
+    "activeModel": "pro",
+    "effort": "medium",
+    "permissionMode": "acceptEdits",
+    "useWorktree": false,
+    "worktreePath": null,
+    "claudeSessionId": "0e1915a7-b848-40dc-ab5a-8974a7e57cf2",
+    "hermesSessionId": null,
+    "agyConversationId": "e8d7d227-ced0-4c4a-b438-4a169d87bf9a",
+    "codexThreadId": null,
+    "sharedContext": {
+      "goal": "Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c",
+      "decisions": [],
+      "touchedFiles": [],
+      "openQuestions": [],
+      "compressedSummary": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nBug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c\n\n### Recent Context (Distilled)\n- **User**: Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matche\n- **claude** [tools: Bash, Read]: (full text in Last Reply below)\n- **User**: Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.\n\n### Last Reply from claude (full)\nI'm locating the cron evaluation code; the map points to `server/services/scheduler.ts`, so I'm reading that now.**Cause.** `computeNextCronRun` in `server/services/scheduler.ts:79-85` joins all five fields with `&&`, including `doms.has(cursor.getDate()) && dows.has(cursor.getDay())`. So `0 9 1 * 1` needs a day that is both the 1st and a Monday. `parseField` returns only a set of values, so the day check also ignores whether a field was written as `*`.\n\n**Fix plan** (only in `computeNextCronRun`):\n\n```ts\n// Vixie: a day field starting with \"*\" (including \"*/n\") counts as a star\nconst eitherStar = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n// inside the loop\nconst domHit = doms.has(cursor.getDate());\nconst dowHit = dows.has(cursor.getDay());\nconst dayMatches = eitherStar ? domHit && dowHit : domHit || dowHit;\n```\n\n`dayMatches` replaces the two day conditions. `parseField` and `validateCronExpr` stay as they are.\n\n- **Star expressions:** a plain `*` matches every value, so AND leaves only the other field in control. `*/2` with a weekday also keeps its current AND behaviour, as in Vixie cron.\n- **Ranges that cover everything:** expressions like `0 9 1 * 0-6`, `0 9 1-31 * 1` or `0 9 5,* * 1` will now fire daily. Neither field starts with `*`, so this is standard behaviour, but it is a change from today.\n\n**Regression test**, added next to the existing cron test at `tests/core.test.ts:162`. Each case asserts the full local date and 09:00:\n\n| Expression | From (local) | Expected next run | Checks |\n|---|---|---|---|\n| `0 9 1 * 1` | 2026-12-01 10:00 | Mon 2026-12-07 | weekday alone matches |\n| `0 9 1 * 1` | 2026-12-28 10:00 | Fri 2027-01-01 | day of month alone matches |\n| `0 9 1 * *` | 2026-12-02 00:00 | Fri 2027-01-01 | only day of month restricts |\n| `0 9 * * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | only weekday restricts |\n| `0 9 */2 * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | `*/n` stays AND (OR would give 12-01) |\n\nThen run `npm test` and `npm run typecheck`.\n\n**Already saved schedules.** The code change alone won't correct a stored `nextRunAt`. An affected schedule keeps its old, too-late time until it runs once (\"Send Now\" does this and sends the message) or its `cronExpr` is saved again through `PATCH`. Pausing and resuming doesn't recompute it fo",
+      "lastUpdatedBy": "claude",
+      "lastUpdatedAt": 1797207701745
+    },
+    "totalInputTokens": 18544,
+    "totalOutputTokens": 9543,
+    "totalCacheReadTokens": 597523,
+    "totalCostUsd": 0.5751191,
+    "estimatedSavingsUsd": 0.026681,
+    "status": "idle",
+    "createdAt": 1797207656556,
+    "updatedAt": 1797207741122
+  },
+  "messages": [
+    {
+      "id": "msg_4dcc42d24601463e",
+      "threadId": "thr_124448176b6fed16",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matches if either one matches; when one of them is `*`, only the other one restricts. Keep the behaviour of every other expression unchanged.\n\nStep 1 of 2: investigate only. Find the code responsible, explain the cause, and write a short plan for the fix and for a regression test. Do not edit any files in this step.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797207656574
+    },
+    {
+      "id": "msg_0412ab914ac0048a",
+      "threadId": "thr_124448176b6fed16",
+      "role": "assistant",
+      "harness": "claude",
+      "model": "claude-sonnet-5-5",
+      "content": "I'm locating the cron evaluation code; the map points to `server/services/scheduler.ts`, so I'm reading that now.**Cause.** `computeNextCronRun` in `server/services/scheduler.ts:79-85` joins all five fields with `&&`, including `doms.has(cursor.getDate()) && dows.has(cursor.getDay())`. So `0 9 1 * 1` needs a day that is both the 1st and a Monday. `parseField` returns only a set of values, so the day check also ignores whether a field was written as `*`.\n\n**Fix plan** (only in `computeNextCronRun`):\n\n```ts\n// Vixie: a day field starting with \"*\" (including \"*/n\") counts as a star\nconst eitherStar = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n// inside the loop\nconst domHit = doms.has(cursor.getDate());\nconst dowHit = dows.has(cursor.getDay());\nconst dayMatches = eitherStar ? domHit && dowHit : domHit || dowHit;\n```\n\n`dayMatches` replaces the two day conditions. `parseField` and `validateCronExpr` stay as they are.\n\n- **Star expressions:** a plain `*` matches every value, so AND leaves only the other field in control. `*/2` with a weekday also keeps its current AND behaviour, as in Vixie cron.\n- **Ranges that cover everything:** expressions like `0 9 1 * 0-6`, `0 9 1-31 * 1` or `0 9 5,* * 1` will now fire daily. Neither field starts with `*`, so this is standard behaviour, but it is a change from today.\n\n**Regression test**, added next to the existing cron test at `tests/core.test.ts:162`. Each case asserts the full local date and 09:00:\n\n| Expression | From (local) | Expected next run | Checks |\n|---|---|---|---|\n| `0 9 1 * 1` | 2026-12-01 10:00 | Mon 2026-12-07 | weekday alone matches |\n| `0 9 1 * 1` | 2026-12-28 10:00 | Fri 2027-01-01 | day of month alone matches |\n| `0 9 1 * *` | 2026-12-02 00:00 | Fri 2027-01-01 | only day of month restricts |\n| `0 9 * * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | only weekday restricts |\n| `0 9 */2 * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | `*/n` stays AND (OR would give 12-01) |\n\nThen run `npm test` and `npm run typecheck`.\n\n**Already saved schedules.** The code change alone won't correct a stored `nextRunAt`. An affected schedule keeps its old, too-late time until it runs once (\"Send Now\" does this and sends the message) or its `cronExpr` is saved again through `PATCH`. Pausing and resuming doesn't recompute it for cron. I'd leave this out of the fix and re-save affected schedules by hand; a recompute at startup would be a separate change.\n\nI edited nothing and ran no tests. My repository-wide searches needed approval, so I read the relevant files directly and searched only the main server files for callers.",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "toolu_0195QXJLXYCRvWFWun2eB6ky",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/runs/t1-braid-default-routing; ls; ls .braid 2>/dev/null; rg -niI \"cron\" -g '!node_modules' -g '!dist' -g '!*lock*' | head -60",
+            "description": "List project files and search for cron code"
+          },
+          "status": "error",
+          "output": "This Bash command contains multiple operations. The following part requires approval: cd <scratch>/runs/t1-braid-default-routing; ls; ls .braid ; rg -niI \"cron\" -g '!node_modules' -g '!dist' -g '!*lock*'",
+          "durationMs": 6,
+          "isError": true
+        },
+        {
+          "id": "toolu_016jUWWVRZ1aef72vT4znvoT",
+          "name": "Bash",
+          "input": {
+            "command": "rg -niI \"cron\" -g '!node_modules' -g '!dist' -g '!*lock*'",
+            "description": "Search the repository for cron code"
+          },
+          "status": "error",
+          "output": "This command requires approval",
+          "durationMs": 4,
+          "isError": true
+        },
+        {
+          "id": "toolu_01P7ViQacT3rS9jYbtyiBRgn",
+          "name": "Bash",
+          "input": {
+            "command": "git grep -niI cron",
+            "description": "Search tracked files for cron code"
+          },
+          "status": "error",
+          "output": "This command requires approval",
+          "durationMs": 9,
+          "isError": true
+        },
+        {
+          "id": "toolu_01T9em4RHHd4dCnN7WFvNA4n",
+          "name": "Bash",
+          "input": {
+            "command": "ls",
+            "description": "List top-level files"
+          },
+          "status": "done",
+          "output": "FEATURE_MAP.md\nLICENSE\nREADME.md\ndesktop\ndocs\ninstall.sh\npackage-lock.json\npackage.json\nscripts\nserver\ntests\ntsconfig.json\ntsconfig.server.json\nweb",
+          "durationMs": 80,
+          "isError": false
+        },
+        {
+          "id": "toolu_0113axVCimMZFCQXCaX5Lujr",
+          "name": "Read",
+          "input": {
+            "file_path": "<scratch>/runs/t1-braid-default-routing/package.json"
+          },
+          "status": "done",
+          "output": "1\t{\n2\t  \"name\": \"braid\",\n3\t  \"version\": \"0.4.0\",\n4\t  \"license\": \"MIT\",\n5\t  \"repository\": {\n6\t    \"type\": \"git\",\n7\t    \"url\": \"https://github.com/Hong-Iron/braid.git\"\n8\t  },\n9\t  \"description\": \"Hit a usage limit mid-task? Switch to another coding CLI (Claude Code, Codex, Antigravity, Hermes) and keep the context.\",\n10\t  \"type\": \"module\",\n11\t  \"engines\": {\n12\t    \"node\": \">=22.13.0\"\n13\t  },\n14\t  \"scripts\": {\n15\t    \"dev\": \"concurrently -n server,web -c cyan,magenta \\\"npm run dev:server\\\" \\\"npm run dev:web\\\"\",\n16\t    \"dev:server\": \"tsx watch server/index.ts\",\n17\t    \"dev:web\": \"vite --config web/vite.config.ts\",\n18\t    \"build\": \"npm run build:web && npm run build:server\",\n19\t    \"build:web\": \"vite build --config web/vite.config.ts\",\n20\t    \"build:server\": \"tsc -p tsconfig.server.json\",\n21\t    \"build:exe\": \"npm run build:web && tsx scripts/build-exe.ts\",\n22\t    \"build:desktop\": \"npm run build:web && tsx scripts/build-desktop.ts\",\n23\t    \"desktop\": \"npm run build:web && esbuild desktop/main.ts --bundle --platform=node --format=cjs --external:electron --external:bufferutil --external:utf-8-validate --outfile=dist/desktop/main.cjs --log-override:empty-import-meta=silent && electron dist/desktop/main.cjs\",\n24\t    \"start\": \"node dist/server/index.js\",\n25\t    \"mcp-bridge\": \"tsx server/mcp-bridge.ts\",\n26\t    \"test\": \"tsx --test tests/core.test.ts\",\n27\t    \"typecheck\": \"tsc -p tsconfig.json --noEmit\",\n28\t    \"verify\": \"npm run typecheck && tsx scripts/braid-cli.ts verify\",\n29\t    \"verify:arch\": \"tsx scripts/braid-cli.ts verify:arch\",\n30\t    \"verify:feature-map\": \"tsx scripts/braid-cli.ts verify:feature-map\",\n31\t    \"verify:pbt\": \"tsx --test tests/pbt.test.ts\",\n32\t    \"verify:stress\": \"tsx --test tests/stress-edge.test.ts\",\n33\t    \"verify:formal\": \"tsx scripts/braid-cli.ts verify:formal\",\n34\t    \"benchmark\": \"tsx scripts/benchmark-compare.ts\",\n35\t    \"cli\": \"tsx scripts/braid-cli.ts\"\n36\t  },\n37\t  \"dependencies\": {\n38\t    \"cors\": \"^2.8.5\",\n39\t    \"express\": \"^5.1.0\",\n40\t    \"lucide-react\": \"^0.511.0\",\n41\t    \"react\": \"^19.1.0\",\n42\t    \"react-dom\": \"^19.1.0\",\n43\t    \"ws\": \"^8.18.2\"\n44\t  },\n45\t  \"devDependencies\": {\n46\t    \"@electron/packager\": \"^20.3.1\",\n47\t    \"@tailwindcss/vite\": \"^4.1.8\",\n48\t    \"@types/cors\": \"^2.8.18\",\n49\t    \"@types/express\": \"^5.0.2\",\n50\t    \"@types/node\": \"^22.15.29\",\n51\t    \"@types/react\": \"^19.1.6\",\n52\t    \"@types/react-dom\": \"^19.1.5\",\n53\t    \"@types/ws\": \"^8.18.1\",\n54\t    \"@vitejs/plugin-react\": \"^4.5.2\",\n55\t    \"concurrently\": \"^9.1.2\",\n56\t    \"electron\": \"^45.7.0\",\n57\t    \"esbuild\": \"^0.28.2\",\n58\t    \"fast-check\": \"^4.11.0\",\n59\t    \"tailwindcss\": \"^4.1.8\",\n60\t    \"tsx\": \"^4.19.4\",\n61\t    \"typescript\": \"^5.8.3\",\n62\t    \"vite\": \"^6.3.5\"\n63\t  }\n64\t}\n65\t",
+          "durationMs": 18,
+          "isError": false
+        },
+        {
+          "id": "toolu_013TzcUbDrN3rqsD5ku4mbMc",
+          "name": "Bash",
+          "input": {
+            "command": "ls server server/* tests",
+            "description": "List server and test files"
+          },
+          "status": "done",
+          "output": "server/db.ts\nserver/index.ts\nserver/mcp-bridge.ts\nserver/runtime.ts\nserver/standalone.ts\nserver/types.ts\n\nserver:\nadapters\ndb.ts\nindex.ts\nmcp-bridge.ts\nruntime.ts\nservices\nstandalone.ts\ntypes.ts\n\nserver/adapters:\nagy.ts\nbase.ts\nclaude.ts\ncodex.ts\nhermes.ts\nindex.ts\n\nserver/services:\narch-lint.ts\nconnectors.ts\nfeature-map.ts\nfile-scan-cache.ts\nfiles.ts\nfolder-picker.ts\nformal-verify.ts\ngit.ts\ngraphify.ts\nhandoff.ts\ninspector.ts\nknowledge.ts\nlocal-guard.ts\nquotas.ts\nrouter.ts\nrunner.ts\nscheduler.ts\nskills.ts\ntelemetry.ts\nterminal.ts\ntrust-pyramid.ts\nupdate-check.ts\n\ntests:\ncore.test.ts\npbt.test.ts\nstress-edge.test.ts",
+          "durationMs": 14,
+          "isError": false
+        },
+        {
+          "id": "toolu_01JmfZLXPJLXZ31tLKmj4L8S",
+          "name": "Read",
+          "input": {
+            "file_path": "<scratch>/runs/t1-braid-default-routing/FEATURE_MAP.md"
+          },
+          "status": "done",
+          "output": "1\t# Braid Feature Map (`FEATURE_MAP.md`)\n2\t\n3\t> 에이전트 컨텍스트 표준화 지도 — 탐색 전 추측성 전체 검색 대신 이 지도와 `docs/feature-map.yaml`에서 정확한 진입 파일과 API 경로를 찾습니다.\n4\t\n5\t| 단축키 · 위치 | 화면 / 기능 | 진입 컴포넌트 | 핵심 백엔드 서비스 | 주요 API |\n6\t| --- | --- | --- | --- | --- |\n7\t| `⌘1` | 홈 (깃허브식 잔디심기 · 캘린더 · TODO 리스트) | `web/src/views/HomeView.tsx` | `server/services/telemetry.ts`, `server/db.ts` | `/api/home/activity`, `/api/todos/*`, `/send-to-task` |\n8\t| `⌘2` | 통합 워크스페이스 · 병렬 서브 세션 | `web/src/views/WorkspaceView.tsx` | `server/services/runner.ts`, `handoff.ts`, `router.ts` | `/api/threads/*`, `/subsessions`, `/merge`, `/handoff` |\n9\t| `⌘3` | 테스크 보드 (Kanban) | `web/src/views/TasksView.tsx` | `server/services/runner.ts`, `server/db.ts` | `/api/tasks`, `/api/tasks/:id/run` |\n10\t| `⌘4` | 토큰 · 비용 분석 · 일일 예산 가드 | `web/src/views/TelemetryView.tsx` | `server/services/telemetry.ts`, `router.ts` | `/api/telemetry/overview`, `/api/budgets` |\n11\t| `⌘5` | 프로젝트별 역할 · 파이프라인 · 실시간 모델 | `web/src/views/RoutingView.tsx` | `server/services/router.ts`, `server/adapters/*` | `/api/projects/:id/roles`, `/api/pipelines`, `/api/routing/*` |\n12\t| `⌘6` | 프로젝트 지식 저널 (4단계 자동 축적 · 하네스 공유) | `web/src/views/KnowledgeView.tsx` | `server/services/knowledge.ts`, `runner.ts`, `mcp-bridge.ts` | `/api/knowledge/*`, `/knowledge/backfill`, `/knowledge/sync` |\n13\t| `⌘, › 일반` | 설정 (6종 테마) & 상시 5h/주간 잔여 HUD | `web/src/views/SettingsView.tsx` | `server/services/quotas.ts`, `server/db.ts` | `/api/settings`, `/api/quotas`, `/api/quotas/limits` |\n14\t| `⌘, › 스케줄러` | 예약 스케줄러 · 5시간 롤링 리뉴얼 | `web/src/views/SchedulerView.tsx` | `server/services/scheduler.ts`, `runner.ts` | `/api/schedules`, `/presets/five-hour`, `/logs` |\n15\t| `⌘, › 세션` | 통합 세션 · 서브 세션 탐색 · 삭제 & 결과물 인스펙터 | `web/src/views/SessionsView.tsx` | `server/services/inspector.ts`, `telemetry.ts` | `/api/sessions`, `/inspect`, `DELETE /api/sessions` |\n16\t| `⌘, › 스킬 · 검증` | 공유 스킬 · Graphify · 신뢰 피라미드 검증 | `web/src/views/SkillsView.tsx` | `server/services/skills.ts`, `graphify.ts`, `arch-lint.ts`, `formal-verify.ts` | `/api/skills/*`, `/api/projects/:id/graphify`, `/trust-pyramid` |\n17\t| `⌘, › 프로젝트 · MCP` | 프로젝트 · Git Worktree · MCP 브리지 | `web/src/views/ProjectsMcpView.tsx` | `server/services/connectors.ts`, `git.ts`, `mcp-bridge.ts` | `/api/projects`, `/api/connectors/*` |\n18\t\n19\t## 표준 검증 CLI 명령어\n20\t\n21\t```bash\n22\tnpm run typecheck           # server · web · tests 전체 strict TypeScript 타입 검사\n23\tnpm run verify              # 타입 검사 + 4단계 전체 신뢰 피라미드 검증 + 증거 아티팩트 생성 (.braid/evidence/)\n24\tnpm run verify:arch         # 1단계: 결정론적 디렉터리 경계 · 도피성 주석 · any · 보안 · 테마 정적 린트\n25\tnpm run verify:feature-map  # 2단계: docs/feature-map.yaml 내 모든 경로 실존 여부 드리프트 검증\n26\tnpm run verify:pbt          # 3단계: fast-check 속성 기반 테스트 (PBT 불변조건 무작위 탐색)\n27\tnpm run verify:formal       # 4단계: 핵심 동시성 상태 머신 유계 모델 체킹 (데드락 · 경합 조건 0건 검증)\n28\tnpm run cli -- health       # 실행 중인 로컬 서버 헬스 · 쿼터 상태 점검\n29\tnpm run cli -- graph        # 현재 프로젝트 Graphify 지식 그래프 즉시 재구축\n30\t```\n31\t",
+          "durationMs": 13,
+          "isError": false
+        },
+        {
+          "id": "toolu_01CC5H9LX7kK7bNCyLGwpaMn",
+          "name": "Read",
+          "input": {
+            "file_path": "<scratch>/runs/t1-braid-default-routing/server/services/scheduler.ts"
+          },
+          "status": "done",
+          "output": "1\timport type { OrchestratorDB } from \"../db.js\";\n2\timport type { ExecutionRunner } from \"./runner.js\";\n3\timport type { ScheduleItem } from \"../types.js\";\n4\timport { execQuick, resolveBinary } from \"../adapters/base.js\";\n5\t\n6\tfunction parseField(expr: string, min: number, max: number, allowSevenAsZero = false): Set<number> {\n7\t  const result = new Set<number>();\n8\t  const parts = expr.split(\",\");\n9\t  if (parts.length === 0) return result;\n10\t\n11\t  const normalizeVal = (raw: string): number | null => {\n12\t    if (!/^\\d+$/.test(raw)) return null;\n13\t    const n = Number(raw);\n14\t    if (allowSevenAsZero && n === 7) return 0;\n15\t    if (n < min || n > max) return null;\n16\t    return n;\n17\t  };\n18\t\n19\t  for (const part of parts) {\n20\t    const trimmed = part.trim();\n21\t    if (!trimmed) return new Set();\n22\t    const slashParts = trimmed.split(\"/\");\n23\t    if (slashParts.length > 2) return new Set();\n24\t    const [rangePart, stepPart] = slashParts;\n25\t\n26\t    let step = 1;\n27\t    if (stepPart !== undefined) {\n28\t      if (!/^\\d+$/.test(stepPart)) return new Set();\n29\t      step = Number(stepPart);\n30\t      if (step < 1) return new Set();\n31\t    }\n32\t\n33\t    if (rangePart === \"*\") {\n34\t      for (let v = min; v <= max; v += step) result.add(v);\n35\t    } else if (rangePart.includes(\"-\")) {\n36\t      const bounds = rangePart.split(\"-\");\n37\t      if (bounds.length !== 2) return new Set();\n38\t      const a = normalizeVal(bounds[0]);\n39\t      const b = normalizeVal(bounds[1]);\n40\t      if (a === null || b === null || a > b) return new Set();\n41\t      for (let v = a; v <= b; v += step) result.add(v);\n42\t    } else {\n43\t      const v = normalizeVal(rangePart);\n44\t      if (v === null) return new Set();\n45\t      result.add(v);\n46\t    }\n47\t  }\n48\t  return result;\n49\t}\n50\t\n51\texport function validateCronExpr(expr: string): boolean {\n52\t  const parts = expr.trim().split(/\\s+/);\n53\t  if (parts.length !== 5) return false;\n54\t  const mins = parseField(parts[0], 0, 59);\n55\t  const hours = parseField(parts[1], 0, 23);\n56\t  const doms = parseField(parts[2], 1, 31);\n57\t  const mons = parseField(parts[3], 1, 12);\n58\t  const dows = parseField(parts[4], 0, 6, true);\n59\t  return mins.size > 0 && hours.size > 0 && doms.size > 0 && mons.size > 0 && dows.size > 0;\n60\t}\n61\t\n62\texport function computeNextCronRun(expr: string, fromMs = Date.now()): number | null {\n63\t  const parts = expr.trim().split(/\\s+/);\n64\t  if (parts.length !== 5) return null;\n65\t\n66\t  const mins = parseField(parts[0], 0, 59);\n67\t  const hours = parseField(parts[1], 0, 23);\n68\t  const doms = parseField(parts[2], 1, 31);\n69\t  const mons = parseField(parts[3], 1, 12);\n70\t  const dows = parseField(parts[4], 0, 6, true);\n71\t  if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;\n72\t\n73\t  const cursor = new Date(fromMs);\n74\t  cursor.setSeconds(0, 0);\n75\t  cursor.setMinutes(cursor.getMinutes() + 1);\n76\t\n77\t  const limit = 366 * 24 * 60;\n78\t  for (let i = 0; i < limit; i++) {\n79\t    if (\n80\t      mons.has(cursor.getMonth() + 1) &&\n81\t      doms.has(cursor.getDate()) &&\n82\t      dows.has(cursor.getDay()) &&\n83\t      hours.has(cursor.getHours()) &&\n84\t      mins.has(cursor.getMinutes())\n85\t    ) {\n86\t      return cursor.getTime();\n87\t    }\n88\t    cursor.setMinutes(cursor.getMinutes() + 1);\n89\t  }\n90\t  return null;\n91\t}\n92\t\n93\tfunction parseHm(hm: string | null | undefined): number | null {\n94\t  if (!hm) return null;\n95\t  const m = hm.trim().match(/^(\\d{1,2}):(\\d{2})$/);\n96\t  if (!m) return null;\n97\t  const h = Number(m[1]);\n98\t  const min = Number(m[2]);\n99\t  if (h < 0 || h > 23 || min < 0 || min > 59) return null;\n100\t  return h * 60 + min;\n101\t}\n102\t\n103\t/**\n104\t * Computes exact rolling next execution timestamp: `fromMs + intervalMinutes * 60_000`,\n105\t * optionally clamped into the configured daily active window (e.g. \"07:00\" ~ \"23:00\").\n106\t * Ideal for rolling 5-hour quota window renewals (e.g. 302 min = 5h 2m after last send).\n107\t */\n108\texport function computeNextIntervalRun(\n109\t  intervalMinutes: number,\n110\t  fromMs = Date.now(),\n111\t  activeWindowStart?: string | null,\n112\t  activeWindowEnd?: string | null\n113\t): number {\n114\t  const safeFrom = Number.isFinite(fromMs) ? fromMs : Date.now();\n115\t  const finiteInterval = Number.isFinite(intervalMinutes) ? intervalMinutes : 60;\n116\t  const safeInterval = Math.max(1, Math.min(43_200, Math.round(finiteInterval)));\n117\t  const candidate = new Date(safeFrom + safeInterval * 60_000);\n118\t\n119\t  const startMin = parseHm(activeWindowStart);\n120\t  const endMin = parseHm(activeWindowEnd);\n121\t  if (startMin === null || endMin === null || startMin === endMin) {\n122\t    return candidate.getTime();\n123\t  }\n124\t\n125\t  const curMin = candidate.getHours() * 60 + candidate.getMinutes();\n126\t\n127\t  if (startMin < endMin) {\n128\t    // Daytime window (e.g. 07:00 - 23:00)\n129\t    if (curMin < startMin) {\n130\t      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n131\t    } else if (curMin >= endMin) {\n132\t      candidate.setDate(candidate.getDate() + 1);\n133\t      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n134\t    }\n135\t  } else {\n136\t    // Overnight window (e.g. 22:00 - 06:00)\n137\t    if (curMin >= endMin && curMin < startMin) {\n138\t      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n139\t    }\n140\t  }\n141\t\n142\t  return candidate.getTime();\n143\t}\n144\t\n145\texport function computeNextRunForSchedule(sch: Pick<\n146\t  ScheduleItem,\n147\t  \"scheduleType\" | \"cronExpr\" | \"intervalMinutes\" | \"activeWindowStart\" | \"activeWindowEnd\" | \"runAt\"\n148\t>, fromMs = Date.now()): number | null {\n149\t  if (sch.scheduleType === \"interval\" && sch.intervalMinutes && sch.intervalMinutes > 0) {\n150\t    return computeNextIntervalRun(\n151\t      sch.intervalMinutes,\n152\t      fromMs,\n153\t      sch.activeWindowStart,\n154\t      sch.activeWindowEnd\n155\t    );\n156\t  }\n157\t  if (sch.scheduleType === \"cron\" && sch.cronExpr) {\n158\t    return computeNextCron",
+          "durationMs": 9,
+          "isError": false
+        },
+        {
+          "id": "toolu_01CLjT2g27yHPXnPUWK9hRLT",
+          "name": "Read",
+          "input": {
+            "file_path": "<scratch>/runs/t1-braid-default-routing/tests/core.test.ts"
+          },
+          "status": "done",
+          "output": "1\timport test from \"node:test\";\n2\timport assert from \"node:assert/strict\";\n3\timport fs from \"node:fs\";\n4\timport os from \"node:os\";\n5\timport path from \"node:path\";\n6\timport http from \"node:http\";\n7\timport type { AddressInfo } from \"node:net\";\n8\timport { OrchestratorDB } from \"../server/db.js\";\n9\timport { AdapterRegistry } from \"../server/adapters/index.js\";\n10\timport {\n11\t  SmartRouter,\n12\t  classifyPromptPurpose,\n13\t  estimateCostUsd,\n14\t} from \"../server/services/router.js\";\n15\timport { HandoffService } from \"../server/services/handoff.js\";\n16\timport {\n17\t  computeNextCronRun,\n18\t  computeNextIntervalRun,\n19\t  validateCronExpr,\n20\t} from \"../server/services/scheduler.js\";\n21\timport { handleRpcMessage } from \"../server/mcp-bridge.js\";\n22\timport { createBraidServer } from \"../server/index.js\";\n23\timport { runArchitectureLint } from \"../server/services/arch-lint.js\";\n24\timport { verifyFeatureMap, scaffoldFeatureMap } from \"../server/services/feature-map.js\";\n25\timport { runFormalVerification } from \"../server/services/formal-verify.js\";\n26\timport {\n27\t  KnowledgeJournalService,\n28\t  parseStructuredKnowledgeBlock,\n29\t} from \"../server/services/knowledge.js\";\n30\timport {\n31\t  formatNumber,\n32\t  formatTokens,\n33\t  formatUsd,\n34\t  formatUsdFixed,\n35\t} from \"../web/src/lib/format.js\";\n36\t\n37\tfunction makeTempDir(): string {\n38\t  return fs.mkdtempSync(path.join(os.tmpdir(), \"braid-test-\"));\n39\t}\n40\t\n41\ttest(\"DB seeds default project, routing rules, budget policies (including codex), pipelines, and MCP bridge\", () => {\n42\t  const dir = makeTempDir();\n43\t  try {\n44\t    const db = new OrchestratorDB(dir);\n45\t    assert.ok(db.listProjects().length >= 1);\n46\t    assert.equal(db.listRoutingRules().length, 7);\n47\t    assert.equal(db.listBudgetPolicies().length, 5);\n48\t    assert.ok(db.listBudgetPolicies().some((b) => b.scope === \"codex\"));\n49\t    assert.ok(db.listPipelines().length >= 3);\n50\t    assert.ok(db.listMcpServers().some((m) => m.name === \"braid-bridge\"));\n51\t  } finally {\n52\t    fs.rmSync(dir, { recursive: true, force: true });\n53\t  }\n54\t});\n55\t\n56\ttest(\"Number formatters apply 3-digit comma separators consistently across integers, tokens, and USD\", () => {\n57\t  assert.equal(formatNumber(1234567), \"1,234,567\");\n58\t  assert.equal(formatTokens(950), \"950\");\n59\t  assert.equal(formatTokens(1250000), \"1.25M\");\n60\t  assert.equal(formatTokens(13328310000), \"13,328.31M\");\n61\t  assert.equal(formatUsd(23347.95), \"$23,347.95\");\n62\t  assert.equal(formatUsdFixed(1234.5), \"$1,234.50\");\n63\t});\n64\t\n65\ttest(\"SmartRouter classifies purposes and computes $0 local Hermes savings vs Claude Sonnet\", async () => {\n66\t  const dir = makeTempDir();\n67\t  try {\n68\t    const db = new OrchestratorDB(dir);\n69\t    const adapters = new AdapterRegistry();\n70\t    const router = new SmartRouter(db, adapters);\n71\t\n72\t    assert.equal(classifyPromptPurpose(\"이 로그 파일을 요약하고 정리해줘\").purpose, \"summarize\");\n73\t    assert.equal(classifyPromptPurpose(\"프로젝트에서 인증 관련 파일 위치 찾아줘\").purpose, \"explore\");\n74\t    assert.equal(classifyPromptPurpose(\"메모리 누수 크래시 원인 분석해줘\").purpose, \"deep-debug\");\n75\t    assert.equal(classifyPromptPurpose(\"매일 정기 헬스체크 모니터링\").purpose, \"monitor\");\n76\t\n77\t    const localCost = estimateCostUsd(\"hermes\", \"qwen4-35b\", {\n78\t      inputTokens: 100_000,\n79\t      outputTokens: 10_000,\n80\t      cacheReadTokens: 0,\n81\t    });\n82\t    assert.equal(localCost.actualUsd, 0);\n83\t    assert.ok(localCost.baselineUsd > 0.4);\n84\t    assert.equal(localCost.savedUsd, localCost.baselineUsd);\n85\t\n86\t    const route = await router.resolveRoute({\n87\t      prompt: \"대용량 로그를 요약해줘\",\n88\t      explicitHarness: \"auto\",\n89\t    });\n90\t    assert.equal(route.purpose, \"summarize\");\n91\t    assert.equal(route.estimatedSavingsPct, 100);\n92\t  } finally {\n93\t    fs.rmSync(dir, { recursive: true, force: true });\n94\t  }\n95\t});\n96\t\n97\ttest(\"HandoffService compresses prior thread context into a compact structured packet\", async () => {\n98\t  const dir = makeTempDir();\n99\t  try {\n100\t    const db = new OrchestratorDB(dir);\n101\t    const adapters = new AdapterRegistry();\n102\t    const handoff = new HandoffService(db, adapters);\n103\t    const proj = db.listProjects()[0];\n104\t    const thread = db.createThread({\n105\t      projectId: proj.id,\n106\t      title: \"Handoff Test\",\n107\t      activeHarness: \"hermes\",\n108\t    });\n109\t\n110\t    const bigLog = \"Found module A, B, C in server/. \".repeat(220);\n111\t    db.createMessage({\n112\t      threadId: thread.id,\n113\t      role: \"user\",\n114\t      harness: null,\n115\t      model: null,\n116\t      content: \"서버 라우팅 구조를 파악하고 인증 미들웨어를 개선해줘\",\n117\t      thinking: null,\n118\t      toolCalls: [],\n119\t      handoffMeta: null,\n120\t      inputTokens: 0,\n121\t      outputTokens: 0,\n122\t      cacheReadTokens: 0,\n123\t      costUsd: 0,\n124\t      durationMs: 0,\n125\t      status: \"done\",\n126\t    });\n127\t    db.createMessage({\n128\t      threadId: thread.id,\n129\t      role: \"assistant\",\n130\t      harness: \"hermes\",\n131\t      model: \"qwen4-35b\",\n132\t      content: bigLog,\n133\t      thinking: null,\n134\t      toolCalls: [{ id: \"tc1\", name: \"grep\", status: \"done\" }],\n135\t      handoffMeta: null,\n136\t      inputTokens: 3000,\n137\t      outputTokens: 1500,\n138\t      cacheReadTokens: 0,\n139\t      costUsd: 0,\n140\t      durationMs: 420,\n141\t      status: \"done\",\n142\t    });\n143\t\n144\t    const meta = await handoff.buildHandoffPacket({\n145\t      threadId: thread.id,\n146\t      projectPath: proj.path,\n147\t      fromHarness: \"hermes\",\n148\t      toHarness: \"claude\",\n149\t      useHermesCompressor: false,\n150\t    });\n151\t\n152\t    assert.equal(meta.fromHarness, \"hermes\");\n153\t    assert.equal(meta.toHarness, \"claude\");\n154\t    assert.ok(meta.compressedTokens < meta.rawEstimatedTokens);\n155\t    assert.ok(meta.tokensSaved > 0);\n156\t    assert.ok(meta.packet.includes(\"HERMES → CLAUDE\"));\n157\t  } finally {\n158\t    fs.rmSync(dir, { recursive: true, force: true });\n159\t  }\n160\t});\n161\t\n162\ttest(\"Cron parser validates expressions and computes accurate next execution times\", () => {\n",
+          "durationMs": 431,
+          "isError": false
+        },
+        {
+          "id": "toolu_011HUGAK8SZWev7MhZ2GSPqK",
+          "name": "Read",
+          "input": {
+            "file_path": "<scratch>/runs/t1-braid-default-routing/web/src/views/SchedulerView.tsx"
+          },
+          "status": "done",
+          "output": "1\timport { useEffect, useState } from \"react\";\n2\timport {\n3\t  BellRing,\n4\t  Bot,\n5\t  CalendarClock,\n6\t  CheckCircle2,\n7\t  Clock,\n8\t  Globe,\n9\t  MessageSquare,\n10\t  Pause,\n11\t  Play,\n12\t  Plus,\n13\t  RefreshCw,\n14\t  Send,\n15\t  Terminal,\n16\t  Trash2,\n17\t  X,\n18\t  XCircle,\n19\t} from \"lucide-react\";\n20\timport type {\n21\t  AppSettings,\n22\t  HarnessId,\n23\t  HarnessStatus,\n24\t  NativeSessionSummary,\n25\t  PipelinePreset,\n26\t  Project,\n27\t  ScheduleItem,\n28\t  ScheduleRunLog,\n29\t  ScheduleTargetType,\n30\t  UnifiedThread,\n31\t} from \"../types\";\n32\timport { api } from \"../lib/api\";\n33\timport {\n34\t  ALL_HARNESSES,\n35\t  formatDuration,\n36\t  formatNumber,\n37\t  formatRelativeTime,\n38\t  formatTokens,\n39\t  formatUsd,\n40\t  HARNESS_META,\n41\t} from \"../lib/format\";\n42\timport { ModelSelect } from \"../components/ModelSelect\";\n43\timport { useI18n } from \"../lib/i18n\";\n44\t\n45\tinterface SchedulerViewProps {\n46\t  project: Project | undefined;\n47\t  pipelines: PipelinePreset[];\n48\t  settings: AppSettings;\n49\t}\n50\t\n51\tinterface TargetsPayload {\n52\t  harnesses: HarnessStatus[];\n53\t  threads: UnifiedThread[];\n54\t  nativeSessions: NativeSessionSummary[];\n55\t  hermesTargets: { available: boolean; targets: string[]; raw: string };\n56\t}\n57\t\n58\ttype TranslateFn = (en: string, ko: string) => string;\n59\t\n60\tconst CRON_PRESETS = [\n61\t  { labelEn: \"Every 30m\", labelKo: \"매 30분\", expr: \"*/30 * * * *\" },\n62\t  { labelEn: \"Hourly\", labelKo: \"매 정시\", expr: \"0 * * * *\" },\n63\t  { labelEn: \"Daily 09:00\", labelKo: \"매일 09:00\", expr: \"0 9 * * *\" },\n64\t  { labelEn: \"Weekdays 09:00\", labelKo: \"평일 09:00\", expr: \"0 9 * * 1-5\" },\n65\t  { labelEn: \"Daily 00:00\", labelKo: \"매일 00:00\", expr: \"0 0 * * *\" },\n66\t];\n67\t\n68\tconst INTERVAL_PRESETS = [\n69\t  { labelEn: \"5h 1m (301m)\", labelKo: \"5시간 1분 (301분)\", mins: 301 },\n70\t  { labelEn: \"5h 2m (302m)\", labelKo: \"5시간 2분 (302분)\", mins: 302 },\n71\t  { labelEn: \"5h 5m (305m)\", labelKo: \"5시간 5분 (305분)\", mins: 305 },\n72\t  { labelEn: \"1h (60m)\", labelKo: \"1시간 (60분)\", mins: 60 },\n73\t  { labelEn: \"30m\", labelKo: \"30분\", mins: 30 },\n74\t];\n75\t\n76\tfunction formatCountdown(targetMs: number | null, nowMs: number, tr: TranslateFn): string {\n77\t  if (!targetMs) return \"-\";\n78\t  const diff = targetMs - nowMs;\n79\t  if (diff <= 0) return tr(\"Due now\", \"곧 실행\");\n80\t  const totalSec = Math.floor(diff / 1000);\n81\t  const h = Math.floor(totalSec / 3600);\n82\t  const m = Math.floor((totalSec % 3600) / 60);\n83\t  const s = totalSec % 60;\n84\t  if (h > 0) return tr(`in ${formatNumber(h)}h ${m}m`, `${formatNumber(h)}시간 ${m}분 후`);\n85\t  if (m > 0) return tr(`in ${formatNumber(m)}m ${s}s`, `${formatNumber(m)}분 ${s}초 후`);\n86\t  return tr(`in ${s}s`, `${s}초 후`);\n87\t}\n88\t\n89\tfunction formatClockTime(tsMs: number | null, locale: string): string {\n90\t  if (!tsMs) return \"-\";\n91\t  return new Date(tsMs).toLocaleTimeString(locale, {\n92\t    hour: \"2-digit\",\n93\t    minute: \"2-digit\",\n94\t    hour12: false,\n95\t  });\n96\t}\n97\t\n98\tfunction formatIntervalLabel(mins: number | null, tr: TranslateFn): string {\n99\t  if (!mins) return tr(\"Interval\", \"간격\");\n100\t  const h = Math.floor(mins / 60);\n101\t  const m = mins % 60;\n102\t  if (h > 0 && m > 0) return tr(`Every ${formatNumber(h)}h ${m}m`, `매 ${formatNumber(h)}시간 ${m}분`);\n103\t  if (h > 0) return tr(`Every ${formatNumber(h)}h`, `매 ${formatNumber(h)}시간`);\n104\t  return tr(`Every ${formatNumber(m)}m`, `매 ${formatNumber(m)}분`);\n105\t}\n106\t\n107\tfunction targetMeta(s: ScheduleItem, threads: UnifiedThread[], tr: TranslateFn) {\n108\t  if (s.targetType === \"webhook\") {\n109\t    return {\n110\t      icon: Globe,\n111\t      dotColor: \"#a1a1a6\",\n112\t      label: `Webhook · ${(s.targetId || \"\").replace(/^https?:\\/\\//, \"\").slice(0, 26)}`,\n113\t    };\n114\t  }\n115\t  if (s.targetType === \"hermes-platform\") {\n116\t    return {\n117\t      icon: BellRing,\n118\t      dotColor: \"#4cc38a\",\n119\t      label: `${tr(\"Messenger\", \"메신저\")} · ${s.targetId || tr(\"Unassigned\", \"미지정\")}`,\n120\t    };\n121\t  }\n122\t  if (s.targetType === \"thread\") {\n123\t    const t = threads.find((x) => x.id === s.targetId);\n124\t    return {\n125\t      icon: MessageSquare,\n126\t      dotColor: \"#a1a1a6\",\n127\t      label: `${tr(\"Thread\", \"스레드\")} · ${t?.title.slice(0, 22) || s.targetId?.slice(0, 10) || tr(\"Thread\", \"스레드\")}`,\n128\t    };\n129\t  }\n130\t  if (s.targetType === \"native-session\") {\n131\t    const m = HARNESS_META[s.harness];\n132\t    return {\n133\t      icon: Terminal,\n134\t      dotColor: m.dotColor,\n135\t      label: `${tr(`${m.label} session`, `${m.label} 세션`)} · ${(s.targetId || \"\").slice(0, 12)}`,\n136\t    };\n137\t  }\n138\t  const m = HARNESS_META[s.harness];\n139\t  return {\n140\t    icon: Bot,\n141\t    dotColor: m.dotColor,\n142\t    label: `${m.label}${s.model ? ` · ${s.model}` : \"\"}`,\n143\t  };\n144\t}\n145\t\n146\texport function SchedulerView({ project, pipelines, settings }: SchedulerViewProps) {\n147\t  const { tr, isEn } = useI18n();\n148\t  const locale = isEn ? \"en-US\" : \"ko-KR\";\n149\t  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);\n150\t  const [logs, setLogs] = useState<ScheduleRunLog[]>([]);\n151\t  const [targets, setTargets] = useState<TargetsPayload | null>(null);\n152\t  const [hermesNative, setHermesNative] = useState<{ available: boolean; raw: string }>({\n153\t    available: false,\n154\t    raw: \"\",\n155\t  });\n156\t  const [nowMs, setNowMs] = useState(Date.now());\n157\t  const [toast, setToast] = useState<string | null>(null);\n158\t\n159\t  const [quickInterval, setQuickInterval] = useState(settings.defaultRenewalMinutes);\n160\t  const [quickUseActiveHours, setQuickUseActiveHours] = useState(true);\n161\t  const [quickStart, setQuickStart] = useState(settings.defaultActiveStart);\n162\t  const [quickEnd, setQuickEnd] = useState(settings.defaultActiveEnd);\n163\t  const [quickRunNow, setQuickRunNow] = useState(false);\n164\t\n165\t  const [showModal, setShowModal] = useState(false);\n166\t  const [name, setName] = useState(\"\");\n167\t  const [targetType, setTargetType] = useState<ScheduleTargetType>(\"harness\");\n168\t  const [targetId, setTargetId] = useState(\"\");\n169\t  const [scheduleType, s",
+          "durationMs": 274,
+          "isError": false
+        },
+        {
+          "id": "toolu_01Qnia5HhmTkcF7whe8bFvwg",
+          "name": "Bash",
+          "input": {
+            "command": "grep -n \"computeNextRunForSchedule\\|computeNextCronRun\\|validateCronExpr\\|nextRunAt\" server/index.ts server/db.ts server/services/runner.ts server/mcp-bridge.ts",
+            "description": "Find where next run times are computed"
+          },
+          "status": "done",
+          "output": "server/services/runner.ts:25:import { computeNextRunForSchedule } from \"./scheduler.js\";\nserver/services/runner.ts:1015:      const nextRunAt =\nserver/services/runner.ts:1019:            ? computeNextRunForSchedule(sch, Date.now())\nserver/services/runner.ts:1020:            : sch.nextRunAt;\nserver/services/runner.ts:1024:        nextRunAt,\nserver/index.ts:27:  computeNextCronRun,\nserver/index.ts:29:  computeNextRunForSchedule,\nserver/index.ts:30:  validateCronExpr,\nserver/index.ts:1174:        const nextRunAt = computeNextIntervalRun(\nserver/index.ts:1198:          nextRunAt,\nserver/index.ts:1228:      let nextRunAt: number | null = null;\nserver/index.ts:1236:        nextRunAt = computeNextIntervalRun(\nserver/index.ts:1244:        if (!validateCronExpr(cronExpr)) {\nserver/index.ts:1248:        nextRunAt = computeNextCronRun(cronExpr);\nserver/index.ts:1251:        nextRunAt = Number.isFinite(rawRunAt) && rawRunAt > 0 ? rawRunAt : Date.now() + 60_000;\nserver/index.ts:1266:        nextRunAt,\nserver/index.ts:1288:      if (!validateCronExpr(patch.cronExpr)) {\nserver/index.ts:1292:      patch.nextRunAt = computeNextCronRun(patch.cronExpr);\nserver/index.ts:1300:      patch.nextRunAt = computeNextRunForSchedule({\nserver/db.ts:1975:    nextRunAt?: number | null;\nserver/db.ts:2011:        input.nextRunAt ?? null,\nserver/db.ts:2065:        patch.nextRunAt !== undefined ? patch.nextRunAt : cur.nextRunAt,\nserver/db.ts:2164:      nextRunAt: row.next_run_at ? Number(row.next_run_at) : null,",
+          "durationMs": 31,
+          "isError": false
+        },
+        {
+          "id": "toolu_013G3mrGMfj9xrmPJWfSJLVx",
+          "name": "Read",
+          "input": {
+            "file_path": "<scratch>/runs/t1-braid-default-routing/server/index.ts",
+            "offset": 1280,
+            "limit": 35
+          },
+          "status": "done",
+          "output": "1280\t    const cur = db.getSchedule(req.params.id);\n1281\t    if (!cur) {\n1282\t      res.status(404).json({ error: \"Schedule not found\" });\n1283\t      return;\n1284\t    }\n1285\t    const patch = { ...req.body };\n1286\t    const nextType = patch.scheduleType ?? cur.scheduleType;\n1287\t    if (nextType === \"cron\" && patch.cronExpr) {\n1288\t      if (!validateCronExpr(patch.cronExpr)) {\n1289\t        res.status(400).json({ error: `잘못된 Cron 식: ${patch.cronExpr}` });\n1290\t        return;\n1291\t      }\n1292\t      patch.nextRunAt = computeNextCronRun(patch.cronExpr);\n1293\t    } else if (\n1294\t      nextType === \"interval\" &&\n1295\t      (patch.intervalMinutes !== undefined ||\n1296\t        patch.activeWindowStart !== undefined ||\n1297\t        patch.activeWindowEnd !== undefined ||\n1298\t        (patch.enabled === true && !cur.enabled))\n1299\t    ) {\n1300\t      patch.nextRunAt = computeNextRunForSchedule({\n1301\t        scheduleType: \"interval\",\n1302\t        cronExpr: null,\n1303\t        intervalMinutes: patch.intervalMinutes ?? cur.intervalMinutes ?? 302,\n1304\t        activeWindowStart:\n1305\t          patch.activeWindowStart !== undefined ? patch.activeWindowStart : cur.activeWindowStart,\n1306\t        activeWindowEnd:\n1307\t          patch.activeWindowEnd !== undefined ? patch.activeWindowEnd : cur.activeWindowEnd,\n1308\t        runAt: null,\n1309\t      });\n1310\t    }\n1311\t    res.json(db.updateSchedule(cur.id, patch));\n1312\t  });\n1313\t\n1314\t  app.delete(\"/api/schedules/:id\", (req, res) => {",
+          "durationMs": 19,
+          "isError": false
+        },
+        {
+          "id": "toolu_013y5qP4pyKJDtYdE34EVjAe",
+          "name": "Read",
+          "input": {
+            "file_path": "<scratch>/runs/t1-braid-default-routing/server/services/runner.ts",
+            "offset": 1008,
+            "limit": 20
+          },
+          "status": "done",
+          "output": "1008\t      outputTokens?: number;\n1009\t      costUsd?: number;\n1010\t      response: string;\n1011\t      error?: string | null;\n1012\t      runId?: string | null;\n1013\t    }) => {\n1014\t      const durationMs = Date.now() - startedAt;\n1015\t      const nextRunAt =\n1016\t        sch.scheduleType === \"once\"\n1017\t          ? null\n1018\t          : sch.enabled\n1019\t            ? computeNextRunForSchedule(sch, Date.now())\n1020\t            : sch.nextRunAt;\n1021\t\n1022\t      this.db.updateSchedule(sch.id, {\n1023\t        lastRunAt: Date.now(),\n1024\t        nextRunAt,\n1025\t        lastRunId: params.runId ?? null,\n1026\t        lastStatus: params.ok ? \"done\" : \"failed\",\n1027\t        lastResponse: params.response.slice(0, 600),",
+          "durationMs": 7,
+          "isError": false
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 20,
+      "outputTokens": 4855,
+      "cacheReadTokens": 555611,
+      "costUsd": 0.5259231,
+      "durationMs": 42752,
+      "status": "done",
+      "createdAt": 1797207656575
+    },
+    {
+      "id": "msg_c968771060debfd8",
+      "threadId": "thr_124448176b6fed16",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797207701690
+    },
+    {
+      "id": "msg_ea8c735148fc5c92",
+      "threadId": "thr_124448176b6fed16",
+      "role": "handoff",
+      "harness": "agy",
+      "model": "pro",
+      "content": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nBug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c\n\n### Recent Context (Distilled)\n- **User**: Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matche\n- **claude** [tools: Bash, Read]: (full text in Last Reply below)\n- **User**: Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.\n\n### Last Reply from claude (full)\nI'm locating the cron evaluation code; the map points to `server/services/scheduler.ts`, so I'm reading that now.**Cause.** `computeNextCronRun` in `server/services/scheduler.ts:79-85` joins all five fields with `&&`, including `doms.has(cursor.getDate()) && dows.has(cursor.getDay())`. So `0 9 1 * 1` needs a day that is both the 1st and a Monday. `parseField` returns only a set of values, so the day check also ignores whether a field was written as `*`.\n\n**Fix plan** (only in `computeNextCronRun`):\n\n```ts\n// Vixie: a day field starting with \"*\" (including \"*/n\") counts as a star\nconst eitherStar = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n// inside the loop\nconst domHit = doms.has(cursor.getDate());\nconst dowHit = dows.has(cursor.getDay());\nconst dayMatches = eitherStar ? domHit && dowHit : domHit || dowHit;\n```\n\n`dayMatches` replaces the two day conditions. `parseField` and `validateCronExpr` stay as they are.\n\n- **Star expressions:** a plain `*` matches every value, so AND leaves only the other field in control. `*/2` with a weekday also keeps its current AND behaviour, as in Vixie cron.\n- **Ranges that cover everything:** expressions like `0 9 1 * 0-6`, `0 9 1-31 * 1` or `0 9 5,* * 1` will now fire daily. Neither field starts with `*`, so this is standard behaviour, but it is a change from today.\n\n**Regression test**, added next to the existing cron test at `tests/core.test.ts:162`. Each case asserts the full local date and 09:00:\n\n| Expression | From (local) | Expected next run | Checks |\n|---|---|---|---|\n| `0 9 1 * 1` | 2026-12-01 10:00 | Mon 2026-12-07 | weekday alone matches |\n| `0 9 1 * 1` | 2026-12-28 10:00 | Fri 2027-01-01 | day of month alone matches |\n| `0 9 1 * *` | 2026-12-02 00:00 | Fri 2027-01-01 | only day of month restricts |\n| `0 9 * * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | only weekday restricts |\n| `0 9 */2 * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | `*/n` stays AND (OR would give 12-01) |\n\nThen run `npm test` and `npm run typecheck`.\n\n**Already saved schedules.** The code change alone won't correct a stored `nextRunAt`. An affected schedule keeps its old, too-late time until it runs once (\"Send Now\" does this and sends the message) or its `cronExpr` is saved again through `PATCH`. Pausing and resuming doesn't recompute it for cron. I'd leave this out of the fix and re-save affected schedules by hand; a recompute at startup would be a separate change.\n\nI edited nothing and ran no tests. My repository-wide searches needed approval, so I read the relevant files directly and searched only the main server files for callers.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": {
+        "fromHarness": "claude",
+        "toHarness": "agy",
+        "fromModel": "sonnet",
+        "toModel": "pro",
+        "compressor": "deterministic",
+        "rawEstimatedTokens": 1151,
+        "compressedTokens": 1188,
+        "tokensSaved": 0,
+        "packet": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nBug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c\n\n### Recent Context (Distilled)\n- **User**: Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matche\n- **claude** [tools: Bash, Read]: (full text in Last Reply below)\n- **User**: Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.\n\n### Last Reply from claude (full)\nI'm locating the cron evaluation code; the map points to `server/services/scheduler.ts`, so I'm reading that now.**Cause.** `computeNextCronRun` in `server/services/scheduler.ts:79-85` joins all five fields with `&&`, including `doms.has(cursor.getDate()) && dows.has(cursor.getDay())`. So `0 9 1 * 1` needs a day that is both the 1st and a Monday. `parseField` returns only a set of values, so the day check also ignores whether a field was written as `*`.\n\n**Fix plan** (only in `computeNextCronRun`):\n\n```ts\n// Vixie: a day field starting with \"*\" (including \"*/n\") counts as a star\nconst eitherStar = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n// inside the loop\nconst domHit = doms.has(cursor.getDate());\nconst dowHit = dows.has(cursor.getDay());\nconst dayMatches = eitherStar ? domHit && dowHit : domHit || dowHit;\n```\n\n`dayMatches` replaces the two day conditions. `parseField` and `validateCronExpr` stay as they are.\n\n- **Star expressions:** a plain `*` matches every value, so AND leaves only the other field in control. `*/2` with a weekday also keeps its current AND behaviour, as in Vixie cron.\n- **Ranges that cover everything:** expressions like `0 9 1 * 0-6`, `0 9 1-31 * 1` or `0 9 5,* * 1` will now fire daily. Neither field starts with `*`, so this is standard behaviour, but it is a change from today.\n\n**Regression test**, added next to the existing cron test at `tests/core.test.ts:162`. Each case asserts the full local date and 09:00:\n\n| Expression | From (local) | Expected next run | Checks |\n|---|---|---|---|\n| `0 9 1 * 1` | 2026-12-01 10:00 | Mon 2026-12-07 | weekday alone matches |\n| `0 9 1 * 1` | 2026-12-28 10:00 | Fri 2027-01-01 | day of month alone matches |\n| `0 9 1 * *` | 2026-12-02 00:00 | Fri 2027-01-01 | only day of month restricts |\n| `0 9 * * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | only weekday restricts |\n| `0 9 */2 * 1` | 2026-12-01 00:00 | Mon 2026-12-07 | `*/n` stays AND (OR would give 12-01) |\n\nThen run `npm test` and `npm run typecheck`.\n\n**Already saved schedules.** The code change alone won't correct a stored `nextRunAt`. An affected schedule keeps its old, too-late time until it runs once (\"Send Now\" does this and sends the message) or its `cronExpr` is saved again through `PATCH`. Pausing and resuming doesn't recompute it for cron. I'd leave this out of the fix and re-save affected schedules by hand; a recompute at startup would be a separate change.\n\nI edited nothing and ran no tests. My repository-wide searches needed approval, so I read the relevant files directly and searched only the main server files for callers.",
+        "touchedFiles": []
+      },
+      "inputTokens": 1188,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797207701745
+    },
+    {
+      "id": "msg_83244074d659f367",
+      "threadId": "thr_124448176b6fed16",
+      "role": "assistant",
+      "harness": "agy",
+      "model": "pro",
+      "content": "Implemented the Vixie cron day-matching fix and added the regression test suite:\n\n- [scheduler.ts](file://<scratch>/runs/t1-braid-default-routing/server/services/scheduler.ts#L73-L92): Updated `computeNextCronRun` so day-of-month (`parts[2]`) and day-of-week (`parts[4]`) are combined with `&&` when either field starts with `*` (including `*/n`), and with `||` when both fields are restricted.\n- [core.test.ts](file://<scratch>/runs/t1-braid-default-routing/tests/core.test.ts#L175-L201): Added a regression test (`\"Cron day-of-month and day-of-week follow Vixie cron semantics\"`) covering both-restricted OR (`0 9 1 * 1` matching weekday alone and day-of-month alone), single-restricted AND (`0 9 1 * *`, `0 9 * * 1`), and `*/n` AND semantics (`0 9 */2 * 1`).",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "agy_step_2",
+          "name": "read_file",
+          "input": {
+            "EndLine": 110,
+            "Path": "<scratch>/runs/t1-braid-default-routing/server/services/scheduler.ts",
+            "StartLine": 45
+          },
+          "status": "done",
+          "durationMs": 845,
+          "isError": false
+        },
+        {
+          "id": "agy_step_3",
+          "name": "read_file",
+          "input": {
+            "EndLine": 210,
+            "Path": "<scratch>/runs/t1-braid-default-routing/tests/core.test.ts",
+            "StartLine": 140
+          },
+          "status": "done",
+          "durationMs": 523,
+          "isError": false
+        },
+        {
+          "id": "agy_step_5",
+          "name": "read_file",
+          "input": {
+            "EndLine": 49,
+            "Path": "<scratch>/runs/t1-braid-default-routing/server/services/scheduler.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 524,
+          "isError": false
+        },
+        {
+          "id": "agy_step_7",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/runs/t1-braid-default-routing/server/services/scheduler.ts"
+          },
+          "status": "done",
+          "durationMs": 5235,
+          "isError": false
+        },
+        {
+          "id": "agy_step_8",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/runs/t1-braid-default-routing/tests/core.test.ts"
+          },
+          "status": "done",
+          "durationMs": 711,
+          "isError": false
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 18524,
+      "outputTokens": 4688,
+      "cacheReadTokens": 41912,
+      "costUsd": 0.049196,
+      "durationMs": 39371,
+      "status": "done",
+      "createdAt": 1797207701745
+    }
+  ],
+  "project": {
+    "id": "proj_57f4eb0cbcfea50c",
+    "name": "t1-braid-default-routing",
+    "path": "<scratch>/runs/t1-braid-default-routing",
+    "description": "",
+    "defaultHarness": "claude",
+    "dailyBudgetUsd": 10,
+    "roleCount": 4,
+    "pipelineCount": 0,
+    "createdAt": 1797207656549,
+    "updatedAt": 1797207656549
+  },
+  "parentThread": null,
+  "subSessions": [],
+  "running": false
+}

@@ -1,0 +1,2 @@
+AGY wrote no review: it read files, tried `git show`, was auto-denied and ended the turn.
+Result: FAIL
