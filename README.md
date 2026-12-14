@@ -114,7 +114,7 @@ The script downloads `Braid-app-<version>-darwin-arm64.zip` from the [latest rel
 
 > The app is ad hoc signed, not notarized. Installed with the script it opens normally. If you download the zip in a browser instead, macOS will say it can't verify the developer: right-click Braid.app › Open once, or run `xattr -dr com.apple.quarantine Braid.app`.
 
-**Windows / Linux:** download `Braid-app-<version>-win32-x64.zip` or `Braid-app-<version>-linux-x64.tar.gz` from the releases page, extract it, and run `Braid.exe` or `braid`.
+**Windows / Linux:** download `Braid-app-<version>-win32-x64.zip`, `Braid-app-<version>-linux-x64.tar.gz` or `Braid-app-<version>-linux-arm64.tar.gz` from the releases page, extract it, and run `Braid.exe` or `braid`.
 
 Data lives in `~/.braid/data` (override with `BRAID_DATA_DIR`). The app also works as the stdio MCP bridge: CLIs launch it with the `mcp-bridge` argument and no window opens.
 
@@ -134,7 +134,7 @@ braid --version
 ### Requirements
 
 - One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid detects installed harnesses and falls back gracefully).
-- Release builds exist for macOS on Apple Silicon, Linux x64 and Windows x64. On Intel Macs and Linux ARM, run from source.
+- Release builds exist for macOS on Apple Silicon, Linux x64, Linux arm64 (from the release after v0.4.0) and Windows x64. On Intel Macs, run from source.
 - Linux: the `braid` binary needs `libatomic1`, which minimal images (Docker, cloud VMs) may lack: `sudo apt-get install libatomic1`.
 - From source only: **Node.js 22.13+** (uses the built-in `node:sqlite` module without flags).
 
@@ -157,7 +157,7 @@ npm run build:exe        # -> release/braid-<version>-<platform>-<arch> (command
 sh scripts/package-exe.sh  # -> .tar.gz + .sha256, as attached to releases
 ```
 
-This needs a Node 25.5+ binary built with single-executable support. Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case. Publishing a GitHub release runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and attaches the desktop app and the command-line version for macOS (arm64), Linux (x64) and Windows (x64).
+This needs a Node 25.5+ binary built with single-executable support. Homebrew's Node is built without it, so point `BRAID_SEA_NODE` at an official [nodejs.org](https://nodejs.org) binary in that case. Publishing a GitHub release runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and attaches the desktop app and the command-line version for macOS (arm64), Linux (x64 and arm64) and Windows (x64).
 
 ### Adding projects
 

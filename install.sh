@@ -33,14 +33,11 @@ case "$(uname -m)" in
   *) fail "unsupported CPU $(uname -m)" ;;
 esac
 
-# Releases cover macOS arm64, Linux x64 and Windows x64.
-if [ "$os-$arch" = "linux-arm64" ]; then
-  fail "there is no Linux ARM build yet. Run Braid from source instead (Node 22.13+):
+# Releases cover macOS arm64, Linux x64, Linux arm64 and Windows x64.
+from_source="Run Braid from source instead (Node 22.13+):
   git clone https://github.com/$REPO.git && cd braid && npm install && npm run build && npm start"
-fi
 if [ "$os-$arch" = "darwin-x64" ]; then
-  fail "there is no build for Intel Macs yet. Run Braid from source instead (Node 22.13+):
-  git clone https://github.com/$REPO.git && cd braid && npm install && npm run build && npm start"
+  fail "there is no build for Intel Macs yet. $from_source"
 fi
 
 if [ "$VERSION" = "latest" ]; then
@@ -55,7 +52,11 @@ trap 'rm -rf "$tmp"' EXIT
 
 download() {
   echo "Downloading $1 ($VERSION)..."
-  curl -fSL --progress-bar -o "$tmp/$1" "$base/$1" || fail "no $1 in $VERSION"
+  if ! curl -fSL --progress-bar -o "$tmp/$1" "$base/$1"; then
+    # Linux arm64 builds start with the release after v0.4.0.
+    [ "$os-$arch" = "linux-arm64" ] && fail "no $1 in $VERSION: this release has no Linux ARM build. $from_source"
+    fail "no $1 in $VERSION"
+  fi
   curl -fsSL -o "$tmp/$1.sha256" "$base/$1.sha256" || fail "checksum file missing for $1"
   expected=$(cut -d ' ' -f 1 "$tmp/$1.sha256")
   if command -v sha256sum >/dev/null 2>&1; then
