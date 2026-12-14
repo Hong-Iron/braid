@@ -1,0 +1,159 @@
+diff --git a/server/services/scheduler.ts b/server/services/scheduler.ts
+index fc7c339..70d0f2d 100644
+--- a/server/services/scheduler.ts
++++ b/server/services/scheduler.ts
+@@ -48,8 +48,23 @@ function parseField(expr: string, min: number, max: number, allowSevenAsZero = f
+   return result;
+ }
+ 
++const CRON_MACROS = new Map<string, string>([
++  ["@yearly", "0 0 1 1 *"],
++  ["@annually", "0 0 1 1 *"],
++  ["@monthly", "0 0 1 * *"],
++  ["@weekly", "0 0 * * 0"],
++  ["@daily", "0 0 * * *"],
++  ["@midnight", "0 0 * * *"],
++  ["@hourly", "0 * * * *"],
++]);
++
++export function expandCronMacro(expr: string): string {
++  const trimmed = expr.trim();
++  return CRON_MACROS.get(trimmed) ?? trimmed;
++}
++
+ export function validateCronExpr(expr: string): boolean {
+-  const parts = expr.trim().split(/\s+/);
++  const parts = expandCronMacro(expr).split(/\s+/);
+   if (parts.length !== 5) return false;
+   const mins = parseField(parts[0], 0, 59);
+   const hours = parseField(parts[1], 0, 23);
+@@ -60,7 +75,7 @@ export function validateCronExpr(expr: string): boolean {
+ }
+ 
+ export function computeNextCronRun(expr: string, fromMs = Date.now()): number | null {
+-  const parts = expr.trim().split(/\s+/);
++  const parts = expandCronMacro(expr).split(/\s+/);
+   if (parts.length !== 5) return null;
+ 
+   const mins = parseField(parts[0], 0, 59);
+diff --git a/tests/core.test.ts b/tests/core.test.ts
+index 0f0ebc4..b977e29 100644
+--- a/tests/core.test.ts
++++ b/tests/core.test.ts
+@@ -16,6 +16,7 @@ import { HandoffService } from "../server/services/handoff.js";
+ import {
+   computeNextCronRun,
+   computeNextIntervalRun,
++  expandCronMacro,
+   validateCronExpr,
+ } from "../server/services/scheduler.js";
+ import { handleRpcMessage } from "../server/mcp-bridge.js";
+@@ -33,6 +34,7 @@ import {
+   formatUsd,
+   formatUsdFixed,
+ } from "../web/src/lib/format.js";
++import { expandCronMacro as expandWebCronMacro } from "../web/src/lib/cron.js";
+ 
+ function makeTempDir(): string {
+   return fs.mkdtempSync(path.join(os.tmpdir(), "braid-test-"));
+@@ -1672,3 +1674,79 @@ test("First run does not register the filesystem root or the home folder as a pr
+     }
+   }
+ });
++
++test("Cron macros validate, match 5-field equivalents, reject invalid inputs, and stay in sync with web helper", () => {
++  const macroPairs: Array<[string, string]> = [
++    ["@yearly", "0 0 1 1 *"],
++    ["@annually", "0 0 1 1 *"],
++    ["@monthly", "0 0 1 * *"],
++    ["@weekly", "0 0 * * 0"],
++    ["@daily", "0 0 * * *"],
++    ["@midnight", "0 0 * * *"],
++    ["@hourly", "0 * * * *"],
++  ];
++
++  // Valid macros (exact and with surrounding whitespace)
++  for (const [macro] of macroPairs) {
++    assert.equal(validateCronExpr(macro), true, `${macro} should be valid`);
++    assert.equal(validateCronExpr(`  \t${macro}\n  `), true, `trimmed ${macro} should be valid`);
++  }
++
++  // Same computeNextCronRun behaviour as 5-field equivalent across multiple start times
++  const startTimes = [
++    new Date(2026, 5, 15, 10, 30, 0, 0).getTime(), // mid-year
++    new Date(2026, 0, 1, 0, 0, 0, 0).getTime(), // exact boundary
++    new Date(2026, 11, 31, 23, 59, 0, 0).getTime(), // year end
++  ];
++  for (const [macro, fiveField] of macroPairs) {
++    for (const fromMs of startTimes) {
++      const expected = computeNextCronRun(fiveField, fromMs);
++      assert.notEqual(expected, null, `${fiveField} should produce a next run`);
++      assert.equal(
++        computeNextCronRun(macro, fromMs),
++        expected,
++        `${macro} should match ${fiveField} from ${new Date(fromMs).toISOString()}`
++      );
++      assert.equal(
++        computeNextCronRun(` ${macro}\t`, fromMs),
++        expected,
++        `padded ${macro} should match ${fiveField}`
++      );
++    }
++  }
++
++  // @weekly from Monday 2026-12-14 -> Sunday 2026-12-20 00:00 local time
++  const monday = new Date(2026, 11, 14, 9, 21, 0, 0).getTime();
++  const expectedSunday = new Date(2026, 11, 20, 0, 0, 0, 0).getTime();
++  assert.equal(computeNextCronRun("@weekly", monday), expectedSunday);
++
++  // Invalid macro-like / prototype-name inputs
++  const invalidInputs = [
++    "@reboot",
++    "@",
++    "@DAILY",
++    "@daily *",
++    "@daily * * * *",
++    "@constructor",
++    "constructor",
++  ];
++  for (const expr of invalidInputs) {
++    assert.equal(validateCronExpr(expr), false, `${expr} should be invalid`);
++    assert.equal(computeNextCronRun(expr, monday), null, `${expr} should return null`);
++  }
++
++  // Web helper parity with server helper
++  const paritySamples = [
++    ...macroPairs.map(([macro]) => macro),
++    ...macroPairs.map(([macro]) => ` \t${macro}\n `),
++    "0 9 * * 1-5",
++    ...invalidInputs,
++  ];
++  for (const sample of paritySamples) {
++    assert.equal(
++      expandWebCronMacro(sample),
++      expandCronMacro(sample),
++      `web/server expandCronMacro parity for ${JSON.stringify(sample)}`
++    );
++  }
++});
+diff --git a/web/src/views/HomeView.tsx b/web/src/views/HomeView.tsx
+index d0bac82..48cdc67 100644
+--- a/web/src/views/HomeView.tsx
++++ b/web/src/views/HomeView.tsx
+@@ -17,6 +17,7 @@ import {
+   X,
+ } from "lucide-react";
+ import { api } from "../lib/api";
++import { expandCronMacro } from "../lib/cron";
+ import {
+   ALL_HARNESSES,
+   HARNESS_META,
+@@ -103,7 +104,7 @@ function scheduleRunsOnDate(sch: ScheduleItem, dateIso: string): boolean {
+   }
+   // Light cron check for daily or day-of-week schedules so the calendar gives useful visual cues
+   if (sch.cronExpr) {
+-    const parts = sch.cronExpr.trim().split(/\s+/);
++    const parts = expandCronMacro(sch.cronExpr).split(/\s+/);
+     if (parts.length === 5) {
+       const [, , dom, mon, dow] = parts;
+       const dt = parseIsoDate(dateIso);

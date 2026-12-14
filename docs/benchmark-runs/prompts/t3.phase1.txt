@@ -1,0 +1,3 @@
+Review request: review the latest commit in this repository (HEAD, "refactor: simplify input sanitizing in scheduler, files and cost math") as a code reviewer would before merging it.
+
+Step 1 of 2: read the commit's diff and the code around each change, and note what each hunk changes. Do not write the review yet and do not edit any files.

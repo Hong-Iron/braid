@@ -1,0 +1,32 @@
+++ basename <scratch>/accept/t1-cron-dom-dow.accept.test.ts
++ echo '== hidden acceptance test: t1-cron-dom-dow.accept.test.ts'
+== hidden acceptance test: t1-cron-dom-dow.accept.test.ts
++ grep -E '^✔|^✖|^ℹ (pass|fail)'
+++ basename <scratch>/accept/t1-cron-dom-dow.accept.test.ts
++ npx tsx --test tests/t1-cron-dom-dow.accept.test.ts
+✔ T1: DOM and DOW both restricted -> OR semantics (2.037208ms)
+✔ T1: only one of DOM/DOW restricted keeps AND with the wildcard (unchanged behaviour) (2.300584ms)
+ℹ pass 2
+ℹ fail 0
++ echo '== tests/pbt.test.ts (existing property tests)'
+== tests/pbt.test.ts (existing property tests)
++ npx tsx --test tests/pbt.test.ts
++ grep -E '^ℹ (pass|fail)'
+ℹ pass 5
+ℹ fail 0
++ echo '== tests/core.test.ts cron + any test the agent added (name filter: cron|Cron|macro|DOM|day-of)'
+== tests/core.test.ts cron + any test the agent added (name filter: cron|Cron|macro|DOM|day-of)
++ npx tsx --test '--test-name-pattern=[Cc]ron|macro|DOM|DOW|day-of|@' tests/core.test.ts
++ grep -E '^✔|^✖|^ℹ (pass|fail)'
+✔ Cron parser validates expressions and computes accurate next execution times (0.70675ms)
+✔ Cron parser follows Vixie OR semantics when both day-of-month and day-of-week are restricted (3.905917ms)
+ℹ pass 2
+ℹ fail 0
+++ basename <scratch>/accept/t1-cron-dom-dow.accept.test.ts
++ rm -f tests/t1-cron-dom-dow.accept.test.ts
++ echo '== typecheck (hidden test removed)'
+== typecheck (hidden test removed)
++ npx tsc -p tsconfig.json --noEmit
++ tail -5
++ echo 'tsc exit: 0'
+tsc exit: 0

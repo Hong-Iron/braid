@@ -1,0 +1,241 @@
+diff --git a/server/services/scheduler.ts b/server/services/scheduler.ts
+index fc7c339..982af45 100644
+--- a/server/services/scheduler.ts
++++ b/server/services/scheduler.ts
+@@ -48,9 +48,36 @@ function parseField(expr: string, min: number, max: number, allowSevenAsZero = f
+   return result;
+ }
+ 
++export const CRON_MACROS: Readonly<Record<string, string>> = {
++  "@yearly": "0 0 1 1 *",
++  "@annually": "0 0 1 1 *",
++  "@monthly": "0 0 1 * *",
++  "@weekly": "0 0 * * 0",
++  "@daily": "0 0 * * *",
++  "@midnight": "0 0 * * *",
++  "@hourly": "0 * * * *",
++};
++
++export function expandCronExpr(expr: string): string | null {
++  const trimmed = expr.trim();
++  if (!trimmed) return null;
++  if (trimmed.startsWith("@")) {
++    return Object.hasOwn(CRON_MACROS, trimmed) ? CRON_MACROS[trimmed] : null;
++  }
++  return trimmed;
++}
++
++function splitCronFields(expr: string): [string, string, string, string, string] | null {
++  const expanded = expandCronExpr(expr);
++  if (!expanded) return null;
++  const parts = expanded.split(/\s+/);
++  if (parts.length !== 5) return null;
++  return [parts[0], parts[1], parts[2], parts[3], parts[4]];
++}
++
+ export function validateCronExpr(expr: string): boolean {
+-  const parts = expr.trim().split(/\s+/);
+-  if (parts.length !== 5) return false;
++  const parts = splitCronFields(expr);
++  if (!parts) return false;
+   const mins = parseField(parts[0], 0, 59);
+   const hours = parseField(parts[1], 0, 23);
+   const doms = parseField(parts[2], 1, 31);
+@@ -60,8 +87,8 @@ export function validateCronExpr(expr: string): boolean {
+ }
+ 
+ export function computeNextCronRun(expr: string, fromMs = Date.now()): number | null {
+-  const parts = expr.trim().split(/\s+/);
+-  if (parts.length !== 5) return null;
++  const parts = splitCronFields(expr);
++  if (!parts) return null;
+ 
+   const mins = parseField(parts[0], 0, 59);
+   const hours = parseField(parts[1], 0, 23);
+diff --git a/tests/core.test.ts b/tests/core.test.ts
+index 0f0ebc4..c8ec178 100644
+--- a/tests/core.test.ts
++++ b/tests/core.test.ts
+@@ -14,6 +14,7 @@ import {
+ } from "../server/services/router.js";
+ import { HandoffService } from "../server/services/handoff.js";
+ import {
++  CRON_MACROS as SERVER_CRON_MACROS,
+   computeNextCronRun,
+   computeNextIntervalRun,
+   validateCronExpr,
+@@ -33,6 +34,10 @@ import {
+   formatUsd,
+   formatUsdFixed,
+ } from "../web/src/lib/format.js";
++import {
++  CRON_MACROS as WEB_CRON_MACROS,
++  cronMatchesDate,
++} from "../web/src/lib/cron.js";
+ 
+ function makeTempDir(): string {
+   return fs.mkdtempSync(path.join(os.tmpdir(), "braid-test-"));
+@@ -172,6 +177,71 @@ test("Cron parser validates expressions and computes accurate next execution tim
+   assert.equal(d.getMinutes(), 0);
+ });
+ 
++test("Cron macros expand identically to their 5-field equivalents across server and web", () => {
++  const macroPairs: ReadonlyArray<[string, string]> = [
++    ["@yearly", "0 0 1 1 *"],
++    ["@annually", "0 0 1 1 *"],
++    ["@monthly", "0 0 1 * *"],
++    ["@weekly", "0 0 * * 0"],
++    ["@daily", "0 0 * * *"],
++    ["@midnight", "0 0 * * *"],
++    ["@hourly", "0 * * * *"],
++  ];
++
++  // Server and web macro tables must stay in lockstep
++  assert.deepEqual(WEB_CRON_MACROS, SERVER_CRON_MACROS);
++
++  const bases = [
++    new Date(2026, 5, 10, 14, 30, 0).getTime(),
++    new Date(2026, 5, 14, 0, 0, 0).getTime(), // Sunday 00:00
++    new Date(2026, 11, 31, 23, 30, 0).getTime(), // Dec 31 23:30
++    new Date(2026, 0, 1, 0, 0, 0).getTime(), // Jan 1 00:00
++  ];
++
++  for (const [macro, equiv] of macroPairs) {
++    assert.equal(validateCronExpr(macro), true, `Expected ${macro} to be valid`);
++    assert.equal(validateCronExpr(`  ${macro}  `), true, `Expected padded ${macro} to be valid`);
++    for (const base of bases) {
++      const expected = computeNextCronRun(equiv, base);
++      assert.ok(expected !== null);
++      assert.equal(computeNextCronRun(macro, base), expected, `${macro} mismatch at ${base}`);
++      assert.equal(computeNextCronRun(`  ${macro}  `, base), expected);
++    }
++  }
++
++  // @weekly specifically targets Sunday 00:00
++  const weeklyNext = computeNextCronRun("@weekly", new Date(2026, 5, 10, 14, 30, 0).getTime());
++  assert.ok(weeklyNext !== null);
++  const weeklyDate = new Date(weeklyNext);
++  assert.equal(weeklyDate.getDay(), 0);
++  assert.equal(weeklyDate.getHours(), 0);
++  assert.equal(weeklyDate.getMinutes(), 0);
++
++  // Anything else starting with @ must be rejected
++  for (const bad of ["@reboot", "@unknown", "@", "@daily * * * *", "@daily extra", "@toString"]) {
++    assert.equal(validateCronExpr(bad), false, `Expected ${bad} to be invalid`);
++    assert.equal(computeNextCronRun(bad, bases[0]), null, `Expected ${bad} to return null`);
++    assert.equal(cronMatchesDate(bad, new Date(2026, 0, 1)), false);
++  }
++
++  // Web calendar matcher parity for macros
++  const jan1 = new Date(2026, 0, 1); // Thu Jan 1
++  assert.equal(cronMatchesDate("@yearly", jan1), true);
++  assert.equal(cronMatchesDate("@annually", jan1), true);
++  assert.equal(cronMatchesDate("@monthly", jan1), true);
++  assert.equal(cronMatchesDate("@weekly", jan1), false);
++  assert.equal(cronMatchesDate("@daily", jan1), true);
++  assert.equal(cronMatchesDate("@midnight", jan1), true);
++  assert.equal(cronMatchesDate("@hourly", jan1), true);
++
++  const sunJun14 = new Date(2026, 5, 14); // Sun Jun 14
++  assert.equal(cronMatchesDate("@yearly", sunJun14), false);
++  assert.equal(cronMatchesDate("@monthly", sunJun14), false);
++  assert.equal(cronMatchesDate("@weekly", sunJun14), true);
++  assert.equal(cronMatchesDate("@daily", sunJun14), true);
++  assert.equal(cronMatchesDate("@weekly", new Date(2026, 5, 15)), false);
++});
++
+ test("MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls", async () => {
+   const initReply = await handleRpcMessage(
+     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })
+@@ -474,6 +544,54 @@ test("HTTP API end-to-end endpoints work cleanly", async () => {
+     });
+     assert.equal(schRes.status, 201);
+ 
++    const macroSchRes = await fetch(`${base}/api/schedules`, {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({
++        projectId: projects[0].id,
++        name: "Macro Daily Health",
++        scheduleType: "cron",
++        cronExpr: "@daily",
++        harness: "hermes",
++        prompt: "Check repo daily",
++      }),
++    });
++    assert.equal(macroSchRes.status, 201);
++    const macroSch = (await macroSchRes.json()) as { id: string; cronExpr: string; nextRunAt: number | null };
++    assert.equal(macroSch.cronExpr, "@daily");
++    assert.ok(typeof macroSch.nextRunAt === "number" && macroSch.nextRunAt > 0);
++
++    const patchMacroRes = await fetch(`${base}/api/schedules/${macroSch.id}`, {
++      method: "PATCH",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ cronExpr: "@weekly" }),
++    });
++    assert.equal(patchMacroRes.status, 200);
++    const patchedMacro = (await patchMacroRes.json()) as { cronExpr: string; nextRunAt: number | null };
++    assert.equal(patchedMacro.cronExpr, "@weekly");
++    assert.ok(typeof patchedMacro.nextRunAt === "number" && patchedMacro.nextRunAt > 0);
++
++    const badMacroPostRes = await fetch(`${base}/api/schedules`, {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({
++        projectId: projects[0].id,
++        name: "Unsupported Macro",
++        scheduleType: "cron",
++        cronExpr: "@reboot",
++        harness: "hermes",
++        prompt: "Should fail",
++      }),
++    });
++    assert.equal(badMacroPostRes.status, 400);
++
++    const badMacroPatchRes = await fetch(`${base}/api/schedules/${macroSch.id}`, {
++      method: "PATCH",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ cronExpr: "@unknown" }),
++    });
++    assert.equal(badMacroPatchRes.status, 400);
++
+     const telRes = await fetch(`${base}/api/telemetry/overview?days=7`);
+     assert.equal(telRes.status, 200);
+ 
+diff --git a/web/src/views/HomeView.tsx b/web/src/views/HomeView.tsx
+index d0bac82..2f89542 100644
+--- a/web/src/views/HomeView.tsx
++++ b/web/src/views/HomeView.tsx
+@@ -17,6 +17,7 @@ import {
+   X,
+ } from "lucide-react";
+ import { api } from "../lib/api";
++import { cronMatchesDate } from "../lib/cron";
+ import {
+   ALL_HARNESSES,
+   HARNESS_META,
+@@ -103,23 +104,7 @@ function scheduleRunsOnDate(sch: ScheduleItem, dateIso: string): boolean {
+   }
+   // Light cron check for daily or day-of-week schedules so the calendar gives useful visual cues
+   if (sch.cronExpr) {
+-    const parts = sch.cronExpr.trim().split(/\s+/);
+-    if (parts.length === 5) {
+-      const [, , dom, mon, dow] = parts;
+-      const dt = parseIsoDate(dateIso);
+-      const matchSimple = (expr: string, val: number) => {
+-        if (expr === "*") return true;
+-        return expr.split(",").some((tok) => {
+-          const n = Number(tok);
+-          return Number.isFinite(n) && (n === val || (val === 0 && n === 7));
+-        });
+-      };
+-      return (
+-        matchSimple(dom, dt.getDate()) &&
+-        matchSimple(mon, dt.getMonth() + 1) &&
+-        matchSimple(dow, dt.getDay())
+-      );
+-    }
++    return cronMatchesDate(sch.cronExpr, parseIsoDate(dateIso));
+   }
+   return false;
+ }

@@ -1,0 +1,77 @@
+diff --git a/server/services/scheduler.ts b/server/services/scheduler.ts
+index fc7c339..d5f7ac2 100644
+--- a/server/services/scheduler.ts
++++ b/server/services/scheduler.ts
+@@ -70,16 +70,20 @@ export function computeNextCronRun(expr: string, fromMs = Date.now()): number |
+   const dows = parseField(parts[4], 0, 6, true);
+   if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;
+ 
++  const starDay = parts[2].startsWith("*") || parts[4].startsWith("*");
++
+   const cursor = new Date(fromMs);
+   cursor.setSeconds(0, 0);
+   cursor.setMinutes(cursor.getMinutes() + 1);
+ 
+   const limit = 366 * 24 * 60;
+   for (let i = 0; i < limit; i++) {
++    const domOk = doms.has(cursor.getDate());
++    const dowOk = dows.has(cursor.getDay());
++    const dayOk = starDay ? domOk && dowOk : domOk || dowOk;
+     if (
+       mons.has(cursor.getMonth() + 1) &&
+-      doms.has(cursor.getDate()) &&
+-      dows.has(cursor.getDay()) &&
++      dayOk &&
+       hours.has(cursor.getHours()) &&
+       mins.has(cursor.getMinutes())
+     ) {
+diff --git a/tests/core.test.ts b/tests/core.test.ts
+index 0f0ebc4..1197767 100644
+--- a/tests/core.test.ts
++++ b/tests/core.test.ts
+@@ -172,6 +172,24 @@ test("Cron parser validates expressions and computes accurate next execution tim
+   assert.equal(d.getMinutes(), 0);
+ });
+ 
++test("Cron parser follows Vixie OR semantics when both day-of-month and day-of-week are restricted", () => {
++  const dec1 = new Date(2026, 11, 1, 10, 0, 0, 0).getTime(); // Tue 2026-12-01 10:00
++  const dec28 = new Date(2026, 11, 28, 10, 0, 0, 0).getTime(); // Mon 2026-12-28 10:00
++  const expectedDec7 = new Date(2026, 11, 7, 9, 0, 0, 0).getTime(); // Mon 2026-12-07 09:00
++  const expectedJan1 = new Date(2027, 0, 1, 9, 0, 0, 0).getTime(); // Fri 2027-01-01 09:00
++
++  // Both restricted: matches Monday (weekday alone) and 1st of month (day-of-month alone)
++  assert.equal(computeNextCronRun("0 9 1 * 1", dec1), expectedDec7);
++  assert.equal(computeNextCronRun("0 9 1 * 1", dec28), expectedJan1);
++
++  // One field is "*": keeps AND semantics
++  assert.equal(computeNextCronRun("0 9 1 * *", dec1), expectedJan1);
++  assert.equal(computeNextCronRun("0 9 * * 1", dec1), expectedDec7);
++
++  // "*/n" starts with "*": Vixie treats it as unrestricted (AND), skipping Thu Dec 3 and Sat Dec 5
++  assert.equal(computeNextCronRun("0 9 */2 * 1", dec1), expectedDec7);
++});
++
+ test("MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls", async () => {
+   const initReply = await handleRpcMessage(
+     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })
+diff --git a/web/src/views/HomeView.tsx b/web/src/views/HomeView.tsx
+index d0bac82..246cc1c 100644
+--- a/web/src/views/HomeView.tsx
++++ b/web/src/views/HomeView.tsx
+@@ -114,11 +114,11 @@ function scheduleRunsOnDate(sch: ScheduleItem, dateIso: string): boolean {
+           return Number.isFinite(n) && (n === val || (val === 0 && n === 7));
+         });
+       };
+-      return (
+-        matchSimple(dom, dt.getDate()) &&
+-        matchSimple(mon, dt.getMonth() + 1) &&
+-        matchSimple(dow, dt.getDay())
+-      );
++      const starDay = dom.startsWith("*") || dow.startsWith("*");
++      const domOk = matchSimple(dom, dt.getDate());
++      const dowOk = matchSimple(dow, dt.getDay());
++      const dayOk = starDay ? domOk && dowOk : domOk || dowOk;
++      return matchSimple(mon, dt.getMonth() + 1) && dayOk;
+     }
+   }
+   return false;

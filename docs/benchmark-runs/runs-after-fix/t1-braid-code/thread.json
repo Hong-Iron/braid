@@ -1,0 +1,295 @@
+{
+  "thread": {
+    "id": "thr_7a90a1efa3fd74ed",
+    "projectId": "proj_edabbdd888fc6a3b",
+    "parentThreadId": null,
+    "subagentRole": null,
+    "mergedIntoParentAt": null,
+    "title": "t1-braid-code",
+    "activeHarness": "agy",
+    "activeModel": "pro",
+    "effort": "medium",
+    "permissionMode": "acceptEdits",
+    "useWorktree": false,
+    "worktreePath": null,
+    "claudeSessionId": "7021658a-becf-4a81-a9df-ebd0cb9625ad",
+    "hermesSessionId": null,
+    "agyConversationId": "8cf63b1e-e4aa-498a-b3a4-c53e07d3f601",
+    "codexThreadId": null,
+    "sharedContext": {
+      "goal": "Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c",
+      "decisions": [],
+      "touchedFiles": [],
+      "openQuestions": [],
+      "compressedSummary": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nBug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c\n\n### Recent Context (Distilled)\n- **User**: Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matche\n- **claude** [tools: Bash]: (full text in Last Reply below)\n- **User**: Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.\n\n### Last Reply from claude (full)\nI traced the cause by reading the code. My attempt to reproduce it by running the code needed approval, so I'm skipping that and writing up the plan now.\n\n## Cause\n`computeNextCronRun` in `server/services/scheduler.ts:79-85` requires every field to match:\n\n```ts\ndoms.has(cursor.getDate()) &&\ndows.has(cursor.getDay()) &&\n```\n\nWith `0 9 1 * 1`, a day therefore has to be both the 1st and a Monday. `parseField` turns `*` into the full set of values, so by the time of matching the code can't tell whether a field was `*` or restricted.\n\nThe same mistake is in the dashboard calendar: `scheduleRunsOnDate` in `web/src/views/HomeView.tsx:117-121` also ANDs day-of-month and day-of-week. Fixing only the server would leave the calendar showing the wrong days.\n\n## Fix plan\n1. **`scheduler.ts`:** check whether either raw field starts with `*`. If one does, keep the current AND (the `*` field matches every day, so only the other restricts). Otherwise use OR.\n\n   ```ts\n   const starDay = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n   // in the loop:\n   const domOk = doms.has(cursor.getDate());\n   const dowOk = dows.has(cursor.getDay());\n   const dayOk = starDay ? domOk && dowOk : domOk || dowOk;\n   ```\n\n2. **`HomeView.tsx`:** apply the same rule to the calendar check. The month stays ANDed.\n\n`parseField` and `validateCronExpr` don't need to change.\n\n## Edge cases\n- **`*/n`:** Vixie treats a field starting with `*` as a star, so `*/2 * 1` stays AND, as it behaves today.\n- **Behaviour that will change:** explicit full ranges count as restricted. `0 9 1-31 * 1` now fires only on Mondays, but will fire every day. That is correct Vixie behaviour.\n- **Lists containing `*`:** only the first character counts, so `1,* * 1` becomes OR (every day), while `*,5 * 1` stays AND.\n- **Impossible dates:** `0 9 31 2 1` will now fire on Mondays in February. `0 0 31 2 *` still returns `null`.\n- **Calendar limits:** its matcher already ignores ranges and steps. With `1,15 * 1-5`, it will mark the 1st and 15th but still miss the weekdays. I'd leave that alone as a separate issue.\n\n## Regression test\nAdd it to `tests/core.test.ts`, since `npm test` runs only that file. Use local-time dates:\n\n| Expression | From (10:00) | Expected next run (09:00) | What it checks |\n|---|---|---|---|\n| `0 9 1 * 1`",
+      "lastUpdatedBy": "claude",
+      "lastUpdatedAt": 1797207692710
+    },
+    "totalInputTokens": 23073,
+    "totalOutputTokens": 10013,
+    "totalCacheReadTokens": 328692,
+    "totalCostUsd": 0.3963175,
+    "estimatedSavingsUsd": 0.032085,
+    "status": "idle",
+    "createdAt": 1797207656558,
+    "updatedAt": 1797207738867
+  },
+  "messages": [
+    {
+      "id": "msg_11337b6e3ec1a38e",
+      "threadId": "thr_7a90a1efa3fd74ed",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matches if either one matches; when one of them is `*`, only the other one restricts. Keep the behaviour of every other expression unchanged.\n\nStep 1 of 2: investigate only. Find the code responsible, explain the cause, and write a short plan for the fix and for a regression test. Do not edit any files in this step.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797207656582
+    },
+    {
+      "id": "msg_1780028ff95248a2",
+      "threadId": "thr_7a90a1efa3fd74ed",
+      "role": "assistant",
+      "harness": "claude",
+      "model": "claude-sonnet-5-5",
+      "content": "I traced the cause by reading the code. My attempt to reproduce it by running the code needed approval, so I'm skipping that and writing up the plan now.\n\n## Cause\n`computeNextCronRun` in `server/services/scheduler.ts:79-85` requires every field to match:\n\n```ts\ndoms.has(cursor.getDate()) &&\ndows.has(cursor.getDay()) &&\n```\n\nWith `0 9 1 * 1`, a day therefore has to be both the 1st and a Monday. `parseField` turns `*` into the full set of values, so by the time of matching the code can't tell whether a field was `*` or restricted.\n\nThe same mistake is in the dashboard calendar: `scheduleRunsOnDate` in `web/src/views/HomeView.tsx:117-121` also ANDs day-of-month and day-of-week. Fixing only the server would leave the calendar showing the wrong days.\n\n## Fix plan\n1. **`scheduler.ts`:** check whether either raw field starts with `*`. If one does, keep the current AND (the `*` field matches every day, so only the other restricts). Otherwise use OR.\n\n   ```ts\n   const starDay = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n   // in the loop:\n   const domOk = doms.has(cursor.getDate());\n   const dowOk = dows.has(cursor.getDay());\n   const dayOk = starDay ? domOk && dowOk : domOk || dowOk;\n   ```\n\n2. **`HomeView.tsx`:** apply the same rule to the calendar check. The month stays ANDed.\n\n`parseField` and `validateCronExpr` don't need to change.\n\n## Edge cases\n- **`*/n`:** Vixie treats a field starting with `*` as a star, so `*/2 * 1` stays AND, as it behaves today.\n- **Behaviour that will change:** explicit full ranges count as restricted. `0 9 1-31 * 1` now fires only on Mondays, but will fire every day. That is correct Vixie behaviour.\n- **Lists containing `*`:** only the first character counts, so `1,* * 1` becomes OR (every day), while `*,5 * 1` stays AND.\n- **Impossible dates:** `0 9 31 2 1` will now fire on Mondays in February. `0 0 31 2 *` still returns `null`.\n- **Calendar limits:** its matcher already ignores ranges and steps. With `1,15 * 1-5`, it will mark the 1st and 15th but still miss the weekdays. I'd leave that alone as a separate issue.\n\n## Regression test\nAdd it to `tests/core.test.ts`, since `npm test` runs only that file. Use local-time dates:\n\n| Expression | From (10:00) | Expected next run (09:00) | What it checks |\n|---|---|---|---|\n| `0 9 1 * 1` | Tue 2026-12-01 | Mon 2026-12-07 | the weekday alone matches |\n| `0 9 1 * 1` | Mon 2026-12-28 | Fri 2027-01-01 | the day of month alone matches |\n| `0 9 1 * *` | Tue 2026-12-01 | Fri 2027-01-01 | `*` weekday is unchanged |\n| `0 9 * * 1` | Tue 2026-12-01 | Mon 2026-12-07 | `*` day of month is unchanged |\n| `0 9 */2 * 1` | Tue 2026-12-01 | Mon 2026-12-07 | `*/n` still uses AND |\n\nThe first two rows should fail on the current code. The calendar function isn't exported and I saw no test for it, so I'd check it with `npm run typecheck` rather than add test setup.\n\nOne thing to check after the fix: schedules already saved keep their stored `nextRunAt` until they next fire or are edited. An affected schedule could therefore still wait for the old date, so re-save its cron expression after deploying.\n\nI haven't edited any files. Step 2 would be the two code changes and the test.",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "toolu_015oAZzsWi32SU9PAG82949R",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/runs/t1-braid-code; ls; ls .braid 2>/dev/null; grep -rniE \"cron\" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=target -l . | head -30",
+            "description": "List repo and find cron-related files"
+          },
+          "status": "done",
+          "output": "FEATURE_MAP.md\nLICENSE\nREADME.md\ndesktop\ndocs\ninstall.sh\npackage-lock.json\npackage.json\nscripts\nserver\ntests\ntsconfig.json\ntsconfig.server.json\nweb\nweb/src/types.ts\nREADME.md\nweb/src/components/RoutingMatrixCard.tsx\nweb/src/views/HomeView.tsx\ntests/pbt.test.ts\ntests/core.test.ts\nserver/index.ts\nserver/db.ts\nserver/adapters/hermes.ts\nserver/services/scheduler.ts\nweb/src/views/SchedulerView.tsx\ndocs/BENCHMARK.md\ntests/stress-edge.test.ts\nserver/types.ts\nserver/services/router.ts",
+          "durationMs": 171,
+          "isError": false
+        },
+        {
+          "id": "toolu_01CZCtZr1ZKrvZRzRMSmdert",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/runs/t1-braid-code; cat server/services/scheduler.ts; grep -niE \"cron\" server/index.ts server/db.ts server/adapters/hermes.ts server/services/router.ts server/types.ts tests/*.ts web/src/views/SchedulerView.tsx; grep -n '\"scripts\"' -A12 package.json; cat .braid/KNOWLEDGE_BASE.md 2>/dev/null | head -40",
+            "description": "Read scheduler and cron references"
+          },
+          "status": "done",
+          "output": "import type { OrchestratorDB } from \"../db.js\";\nimport type { ExecutionRunner } from \"./runner.js\";\nimport type { ScheduleItem } from \"../types.js\";\nimport { execQuick, resolveBinary } from \"../adapters/base.js\";\n\nfunction parseField(expr: string, min: number, max: number, allowSevenAsZero = false): Set<number> {\n  const result = new Set<number>();\n  const parts = expr.split(\",\");\n  if (parts.length === 0) return result;\n\n  const normalizeVal = (raw: string): number | null => {\n    if (!/^\\d+$/.test(raw)) return null;\n    const n = Number(raw);\n    if (allowSevenAsZero && n === 7) return 0;\n    if (n < min || n > max) return null;\n    return n;\n  };\n\n  for (const part of parts) {\n    const trimmed = part.trim();\n    if (!trimmed) return new Set();\n    const slashParts = trimmed.split(\"/\");\n    if (slashParts.length > 2) return new Set();\n    const [rangePart, stepPart] = slashParts;\n\n    let step = 1;\n    if (stepPart !== undefined) {\n      if (!/^\\d+$/.test(stepPart)) return new Set();\n      step = Number(stepPart);\n      if (step < 1) return new Set();\n    }\n\n    if (rangePart === \"*\") {\n      for (let v = min; v <= max; v += step) result.add(v);\n    } else if (rangePart.includes(\"-\")) {\n      const bounds = rangePart.split(\"-\");\n      if (bounds.length !== 2) return new Set();\n      const a = normalizeVal(bounds[0]);\n      const b = normalizeVal(bounds[1]);\n      if (a === null || b === null || a > b) return new Set();\n      for (let v = a; v <= b; v += step) result.add(v);\n    } else {\n      const v = normalizeVal(rangePart);\n      if (v === null) return new Set();\n      result.add(v);\n    }\n  }\n  return result;\n}\n\nexport function validateCronExpr(expr: string): boolean {\n  const parts = expr.trim().split(/\\s+/);\n  if (parts.length !== 5) return false;\n  const mins = parseField(parts[0], 0, 59);\n  const hours = parseField(parts[1], 0, 23);\n  const doms = parseField(parts[2], 1, 31);\n  const mons = parseField(parts[3], 1, 12);\n  const dows = parseField(parts[4], 0, 6, true);\n  return mins.size > 0 && hours.size > 0 && doms.size > 0 && mons.size > 0 && dows.size > 0;\n}\n\nexport function computeNextCronRun(expr: string, fromMs = Date.now()): number | null {\n  const parts = expr.trim().split(/\\s+/);\n  if (parts.length !== 5) return null;\n\n  const mins = parseField(parts[0], 0, 59);\n  const hours = parseField(parts[1], 0, 23);\n  const doms = parseField(parts[2], 1, 31);\n  const mons = parseField(parts[3], 1, 12);\n  const dows = parseField(parts[4], 0, 6, true);\n  if (!mins.size || !hours.size || !doms.size || !mons.size || !dows.size) return null;\n\n  const cursor = new Date(fromMs);\n  cursor.setSeconds(0, 0);\n  cursor.setMinutes(cursor.getMinutes() + 1);\n\n  const limit = 366 * 24 * 60;\n  for (let i = 0; i < limit; i++) {\n    if (\n      mons.has(cursor.getMonth() + 1) &&\n      doms.has(cursor.getDate()) &&\n      dows.has(cursor.getDay()) &&\n      hours.has(cursor.getHours()) &&\n      mins.has(cursor.getMinutes())\n    ) {\n      return cursor.getTime();\n    }\n    cursor.setMinutes(cursor.getMinutes() + 1);\n  }\n  return null;\n}\n\nfunction parseHm(hm: string | null | undefined): number | null {\n  if (!hm) return null;\n  const m = hm.trim().match(/^(\\d{1,2}):(\\d{2})$/);\n  if (!m) return null;\n  const h = Number(m[1]);\n  const min = Number(m[2]);\n  if (h < 0 || h > 23 || min < 0 || min > 59) return null;\n  return h * 60 + min;\n}\n\n/**\n * Computes exact rolling next execution timestamp: `fromMs + intervalMinutes * 60_000`,\n * optionally clamped into the configured daily active window (e.g. \"07:00\" ~ \"23:00\").\n * Ideal for rolling 5-hour quota window renewals (e.g. 302 min = 5h 2m after last send).\n */\nexport function computeNextIntervalRun(\n  intervalMinutes: number,\n  fromMs = Date.now(),\n  activeWindowStart?: string | null,\n  activeWindowEnd?: string | null\n): number {\n  const safeFrom = Number.isFinite(fromMs) ? fromMs : Date.now();\n  const finiteInterval = Number.isFinite(intervalMinutes) ? intervalMinutes : 60;\n  const safeInterval = Math.max(1, Math.min(43_200, Math.round(finiteInterval)));\n  const candidate = new Date(safeFrom + safeInterval * 60_000);\n\n  const startMin = parseHm(activeWindowStart);\n  const endMin = parseHm(activeWindowEnd);\n  if (startMin === null || endMin === null || startMin === endMin) {\n    return candidate.getTime();\n  }\n\n  const curMin = candidate.getHours() * 60 + candidate.getMinutes();\n\n  if (startMin < endMin) {\n    // Daytime window (e.g. 07:00 - 23:00)\n    if (curMin < startMin) {\n      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n    } else if (curMin >= endMin) {\n      candidate.setDate(candidate.getDate() + 1);\n      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n    }\n  } else {\n    // Overnight window (e.g. 22:00 - 06:00)\n    if (curMin >= endMin && curMin < startMin) {\n      candidate.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0);\n    }\n  }\n\n  return candidate.getTime();\n}\n\nexport function computeNextRunForSchedule(sch: Pick<\n  ScheduleItem,\n  \"scheduleType\" | \"cronExpr\" | \"intervalMinutes\" | \"activeWindowStart\" | \"activeWindowEnd\" | \"runAt\"\n>, fromMs = Date.now()): number | null {\n  if (sch.scheduleType === \"interval\" && sch.intervalMinutes && sch.intervalMinutes > 0) {\n    return computeNextIntervalRun(\n      sch.intervalMinutes,\n      fromMs,\n      sch.activeWindowStart,\n      sch.activeWindowEnd\n    );\n  }\n  if (sch.scheduleType === \"cron\" && sch.cronExpr) {\n    return computeNextCronRun(sch.cronExpr, fromMs);\n  }\n  if (sch.scheduleType === \"once\") {\n    return sch.runAt ?? null;\n  }\n  return null;\n}\n\nexport class SchedulerService {\n  private timer: NodeJS.Timeout | null = null;\n  private readonly runningIds = new Set<string>();\n\n  constructor(\n    private readonly db: OrchestratorDB,\n    private readonly runner: ExecutionRunner\n  ) {}\n\n  start(): void {\n    if (this.timer) return;\n    for (const s of this.db.listSchedules()) {\n      if (s.enabled && !s.nextRunAt) {\n        const next = computeNext",
+          "durationMs": 63,
+          "isError": false
+        },
+        {
+          "id": "toolu_016AkeHGM8bVnqCiTTymh2rP",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/runs/t1-braid-code; sed -n 100,160p tests/pbt.test.ts; sed -n 95,130p tests/stress-edge.test.ts; sed -n 160,185p tests/core.test.ts; sed -n 26,32p package.json; grep -rnE \"getDay\\(|getUTCDay\\(\" server web/src; sed -n 55,75p web/src/views/SchedulerView.tsx",
+            "description": "Inspect existing cron tests and presets"
+          },
+          "status": "done",
+          "output": "      const clampedNext = computeNextIntervalRun(intervalMin, fromMs, startStr, endStr);\n      assert.ok(clampedNext > fromMs);\n      const dt = new Date(clampedNext);\n      const minuteOfDay = dt.getHours() * 60 + dt.getMinutes();\n      assert.ok(minuteOfDay >= sh * 60 && minuteOfDay < eh * 60);\n    }),\n    { numRuns: 300 }\n  );\n});\n\ntest(\"PBT 3: computeNextCronRun strictly advances time and matches every declared field\", () => {\n  const minuteArb = fc.integer({ min: 0, max: 59 });\n  const hourArb = fc.integer({ min: 0, max: 23 });\n  const baseMsArb = fc.integer({\n    min: Date.UTC(2026, 0, 1, 0, 0, 0),\n    max: Date.UTC(2027, 5, 1, 0, 0, 0),\n  });\n\n  fc.assert(\n    fc.property(minuteArb, hourArb, baseMsArb, (min, hour, fromMs) => {\n      const expr = `${min} ${hour} * * *`;\n      assert.equal(validateCronExpr(expr), true);\n      const next = computeNextCronRun(expr, fromMs);\n      assert.ok(next !== null && next > fromMs);\n      const dt = new Date(next);\n      assert.equal(dt.getMinutes(), min);\n      assert.equal(dt.getHours(), hour);\n      assert.equal(dt.getSeconds(), 0);\n    }),\n    { numRuns: 200 }\n  );\n});\n\ntest(\"PBT 4: 3-digit comma formatters never emit NaN/Infinity and always group thousands properly\", () => {\n  configureNumberFormatting({ useCommas: true, compactTokens: true });\n\n  fc.assert(\n    fc.property(fc.integer({ min: 0, max: 999_999_999 }), (n) => {\n      const numStr = formatNumber(n);\n      assert.ok(!numStr.includes(\"NaN\") && !numStr.includes(\"Infinity\"));\n      if (n >= 1000) {\n        assert.ok(numStr.includes(\",\"), `Expected comma in ${numStr}`);\n        assert.match(numStr, /^\\d{1,3}(,\\d{3})+$/);\n      }\n\n      const tokStr = formatTokens(n);\n      assert.ok(!tokStr.includes(\"NaN\") && tokStr.length > 0);\n\n      const usdStr = formatUsd(n / 100);\n      assert.ok(usdStr.startsWith(\"$\") && !usdStr.includes(\"NaN\"));\n\n      const usdFixed = formatUsdFixed(n / 100);\n      assert.match(usdFixed, /^\\$\\d{1,3}(?:,\\d{3})*\\.\\d{2}$/);\n\n      const pctStr = formatPercent(n % 101);\n      assert.ok(pctStr.endsWith(\"%\"));\n    }),\n    { numRuns: 300 }\n  );\n});\n\n  );\n\n  // Cron adversarial expressions\n  const badCrons = [\n    \"\",\n    \"* * *\",\n    \"* * * * * *\",\n    \"*/0 * * * *\",\n    \"99 99 99 99 99\",\n    \"5-2 * * * *\",\n    \"abc * * * *\",\n    \"0 0 31 2 *\", // Feb 31 never exists\n  ];\n  for (const expr of badCrons) {\n    const valid = validateCronExpr(expr);\n    if (expr === \"0 0 31 2 *\") {\n      // Syntax parses, but next run must cleanly return null without hanging\n      const next = computeNextCronRun(expr, Date.UTC(2026, 0, 1));\n      assert.equal(next, null);\n    } else if (expr === \"*/0 * * * *\" || expr === \"5-2 * * * *\" || expr === \"abc * * * *\" || expr === \"99 99 99 99 99\") {\n      assert.equal(valid, false, `Expected invalid cron: ${expr}`);\n    }\n  }\n  // Standard POSIX Sunday = 7 should work seamlessly\n  assert.equal(validateCronExpr(\"0 9 * * 7\"), true);\n  const sunRun = computeNextCronRun(\"0 9 * * 7\", Date.UTC(2026, 4, 15, 0, 0));\n  assert.ok(sunRun !== null);\n  assert.equal(new Date(sunRun).getDay(), 0);\n});\n\ntest(\"STRESS 3: Knowledge block parser & 300-entry compounding retrieval stays bounded, fast, and crash-free\", () => {\n  // Fuzz arbitrary markdown inputs with colons, URLs, CRLF, and malformed blocks\n  fc.assert(\n    fc.property(fc.string({ maxLength: 600 }), fc.string({ maxLength: 200 }), (prefix, body) => {\n      const sample = `${prefix}\\n\\`\\`\\`braid-knowledge\\n${body}\\n\\`\\`\\``;\n      const res = parseStructuredKnowledgeBlock(sample);\n});\n\ntest(\"Cron parser validates expressions and computes accurate next execution times\", () => {\n  assert.equal(validateCronExpr(\"0 9 * * *\"), true);\n  assert.equal(validateCronExpr(\"*/15 8-18 * * 1-5\"), true);\n  assert.equal(validateCronExpr(\"bad cron\"), false);\n\n  const base = new Date(\"2026-12-13T08:10:00\").getTime();\n  const next = computeNextCronRun(\"0 9 * * *\", base);\n  assert.ok(next !== null);\n  const d = new Date(next!);\n  assert.equal(d.getHours(), 9);\n  assert.equal(d.getMinutes(), 0);\n});\n\ntest(\"MCP Bridge handles initialize, tools/list, and shared-memory/budget tool calls\", async () => {\n  const initReply = await handleRpcMessage(\n    JSON.stringify({ jsonrpc: \"2.0\", id: 1, method: \"initialize\", params: {} })\n  );\n  assert.equal((initReply?.result as { serverInfo?: { name?: string } })?.serverInfo?.name, \"braid-bridge\");\n\n  const listReply = await handleRpcMessage(\n    JSON.stringify({ jsonrpc: \"2.0\", id: 2, method: \"tools/list\", params: {} })\n  );\n  const tools = (listReply?.result as { tools: Array<{ name: string }> }).tools;\n  assert.ok(tools.some((t) => t.name === \"braid_delegate\"));\n    \"test\": \"tsx --test tests/core.test.ts\",\n    \"typecheck\": \"tsc -p tsconfig.json --noEmit\",\n    \"verify\": \"npm run typecheck && tsx scripts/braid-cli.ts verify\",\n    \"verify:arch\": \"tsx scripts/braid-cli.ts verify:arch\",\n    \"verify:feature-map\": \"tsx scripts/braid-cli.ts verify:feature-map\",\n    \"verify:pbt\": \"tsx --test tests/pbt.test.ts\",\n    \"verify:stress\": \"tsx --test tests/stress-edge.test.ts\",\nserver/services/scheduler.ts:82:      dows.has(cursor.getDay()) &&\nserver/services/telemetry.ts:850:    const startDateObj = new Date(rawStart.getTime() - rawStart.getDay() * 86_400_000);\nweb/src/views/HomeView.tsx:120:        matchSimple(dow, dt.getDay())\nweb/src/views/HomeView.tsx:310:    const startOffset = firstOfMonth.getDay(); // 0 = Sun\n  hermesTargets: { available: boolean; targets: string[]; raw: string };\n}\n\ntype TranslateFn = (en: string, ko: string) => string;\n\nconst CRON_PRESETS = [\n  { labelEn: \"Every 30m\", labelKo: \"매 30분\", expr: \"*/30 * * * *\" },\n  { labelEn: \"Hourly\", labelKo: \"매 정시\", expr: \"0 * * * *\" },\n  { labelEn: \"Daily 09:00\", labelKo: \"매일 09:00\", expr: \"0 9 * * *\" },\n  { labelEn: \"Weekdays 09:00\", labelKo: \"평일 09:00\", expr: \"0 9 * * 1-5\" },\n  { labelEn: \"Daily 00:00\", labelKo: \"매일 00:00\", expr: \"0 0 * * *\" },\n];\n\nconst INTERVAL_PRESETS = [\n  { labelEn: \"5h 1m (301m)\", labelKo: \"5시간 1분 (301분)\", mins: 301 },",
+          "durationMs": 53,
+          "isError": false
+        },
+        {
+          "id": "toolu_01FjwAWRiJwtSDopipui41Nm",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/runs/t1-braid-code; sed -n 60,160p web/src/views/HomeView.tsx; grep -nE \"cron|Cron|matchSimple|expandCron|nextRunAt\" web/src/views/HomeView.tsx",
+            "description": "Read HomeView cron matcher"
+          },
+          "status": "done",
+          "output": "  return new Date(y, (m || 1) - 1, d || 1);\n}\n\nfunction heatClass(level: 0 | 1 | 2 | 3 | 4): string {\n  return `heat-cell-${level}`;\n}\n\nconst PRIORITY_DOT_COLOR: Record<TodoPriority, string> = {\n  high: \"var(--negative-color)\",\n  medium: \"#d99b52\",\n  low: \"var(--text-muted)\",\n};\n\nconst WEEKDAYS_EN = [\"Sun\", \"Mon\", \"Tue\", \"Wed\", \"Thu\", \"Fri\", \"Sat\"];\nconst WEEKDAYS_KO = [\"일\", \"월\", \"화\", \"수\", \"목\", \"금\", \"토\"];\nconst MONTHS_EN_SHORT = [\n  \"Jan\",\n  \"Feb\",\n  \"Mar\",\n  \"Apr\",\n  \"May\",\n  \"Jun\",\n  \"Jul\",\n  \"Aug\",\n  \"Sep\",\n  \"Oct\",\n  \"Nov\",\n  \"Dec\",\n];\n\nfunction scheduleRunsOnDate(sch: ScheduleItem, dateIso: string): boolean {\n  if (!sch.enabled) return false;\n  if (sch.scheduleType === \"interval\") {\n    // Rolling 5h/interval schedules run every day unless nextRunAt is explicitly far in the future\n    return true;\n  }\n  if (sch.scheduleType === \"once\") {\n    const targetTs = sch.nextRunAt ?? sch.runAt;\n    if (!targetTs) return false;\n    return toLocalIsoDate(new Date(targetTs)) === dateIso;\n  }\n  if (sch.nextRunAt && toLocalIsoDate(new Date(sch.nextRunAt)) === dateIso) {\n    return true;\n  }\n  // Light cron check for daily or day-of-week schedules so the calendar gives useful visual cues\n  if (sch.cronExpr) {\n    const parts = sch.cronExpr.trim().split(/\\s+/);\n    if (parts.length === 5) {\n      const [, , dom, mon, dow] = parts;\n      const dt = parseIsoDate(dateIso);\n      const matchSimple = (expr: string, val: number) => {\n        if (expr === \"*\") return true;\n        return expr.split(\",\").some((tok) => {\n          const n = Number(tok);\n          return Number.isFinite(n) && (n === val || (val === 0 && n === 7));\n        });\n      };\n      return (\n        matchSimple(dom, dt.getDate()) &&\n        matchSimple(mon, dt.getMonth() + 1) &&\n        matchSimple(dow, dt.getDay())\n      );\n    }\n  }\n  return false;\n}\n\nexport function HomeView({ project, projects, lastEvent, onNavigate }: HomeViewProps) {\n  const { tr, isEn } = useI18n();\n  const todayIso = useMemo(() => toLocalIsoDate(new Date()), []);\n\n  const [scope, setScope] = useState<\"all\" | \"project\">(\"all\");\n  const [rangeDays, setRangeDays] = useState<RangeDays>(365);\n  const [selectedDate, setSelectedDate] = useState<string>(todayIso);\n  const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {\n    const now = new Date();\n    return { year: now.getFullYear(), month: now.getMonth() };\n  });\n  const [hoveredDay, setHoveredDay] = useState<ActivityHeatmapDay | null>(null);\n\n  const [activity, setActivity] = useState<ActivityHeatmapResponse | null>(null);\n  const [todos, setTodos] = useState<TodoItem[]>([]);\n  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);\n  const [loading, setLoading] = useState(true);\n  const [refreshing, setRefreshing] = useState(false);\n\n  // TODO composer & filter state\n  const [todoFilter, setTodoFilter] = useState<TodoFilterMode>(\"open\");\n  const [todoQuery, setTodoQuery] = useState(\"\");\n  const [newTitle, setNewTitle] = useState(\"\");\n  const [newNotes, setNewNotes] = useState(\"\");\n  const [showNewNotes, setShowNewNotes] = useState(false);\n  const [newDueDate, setNewDueDate] = useState<string>(todayIso);\n  const [newPriority, setNewPriority] = useState<TodoPriority>(\"medium\");\n  const [submittingTodo, setSubmittingTodo] = useState(false);\n\n  // Inline edit state\n  const [editingId, setEditingId] = useState<string | null>(null);\n  const [editTitle, setEditTitle] = useState(\"\");\n  const [editNotes, setEditNotes] = useState(\"\");\n  const [editDueDate, setEditDueDate] = useState(\"\");\n93:    // Rolling 5h/interval schedules run every day unless nextRunAt is explicitly far in the future\n97:    const targetTs = sch.nextRunAt ?? sch.runAt;\n101:  if (sch.nextRunAt && toLocalIsoDate(new Date(sch.nextRunAt)) === dateIso) {\n104:  // Light cron check for daily or day-of-week schedules so the calendar gives useful visual cues\n105:  if (sch.cronExpr) {\n106:    const parts = sch.cronExpr.trim().split(/\\s+/);\n110:      const matchSimple = (expr: string, val: number) => {\n118:        matchSimple(dom, dt.getDate()) &&\n119:        matchSimple(mon, dt.getMonth() + 1) &&\n120:        matchSimple(dow, dt.getDay())\n949:                              : sch.cronExpr || tr(\"Once\", \"1회\")}",
+          "durationMs": 35,
+          "isError": false
+        },
+        {
+          "id": "toolu_01RdWqiaea4R3ANJNJtQzTkF",
+          "name": "Bash",
+          "input": {
+            "command": "cd <scratch>/runs/t1-braid-code; npx --no-install tsx -e 'import {computeNextCronRun as n} from \"./server/services/scheduler.ts\"; for (const [y,m,d] of [[2026,11,1],[2026,11,28]]) console.log(new Date(y,m,d,10).toDateString(), \"->\", new Date(n(\"0 9 1 * 1\", new Date(y,m,d,10).getTime())!).toString())'; git status --short",
+            "description": "Reproduce the bug without modifying files"
+          },
+          "status": "error",
+          "output": "This Bash command contains multiple operations. The following part requires approval: npx --no-install tsx -e 'import {computeNextCronRun as n} from \"./server/services/scheduler.ts\"; for (const [y,m,d] of [[2026,11,1],[2026,11,28]]) console.log(new Date(y,m,d,10).toDateString(), \"->\", new Date(n(\"0 9 1 * 1\", new Date(y,m,d,10).getTime())!).toString())'",
+          "durationMs": 0,
+          "isError": true
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 12,
+      "outputTokens": 4403,
+      "cacheReadTokens": 278365,
+      "costUsd": 0.3373345,
+      "durationMs": 36044,
+      "status": "done",
+      "createdAt": 1797207656584
+    },
+    {
+      "id": "msg_18b54efab9a137de",
+      "threadId": "thr_7a90a1efa3fd74ed",
+      "role": "user",
+      "harness": null,
+      "model": null,
+      "content": "Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797207692667
+    },
+    {
+      "id": "msg_5a4e6a17e21924f3",
+      "threadId": "thr_7a90a1efa3fd74ed",
+      "role": "handoff",
+      "harness": "agy",
+      "model": "pro",
+      "content": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nBug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c\n\n### Recent Context (Distilled)\n- **User**: Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matche\n- **claude** [tools: Bash]: (full text in Last Reply below)\n- **User**: Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.\n\n### Last Reply from claude (full)\nI traced the cause by reading the code. My attempt to reproduce it by running the code needed approval, so I'm skipping that and writing up the plan now.\n\n## Cause\n`computeNextCronRun` in `server/services/scheduler.ts:79-85` requires every field to match:\n\n```ts\ndoms.has(cursor.getDate()) &&\ndows.has(cursor.getDay()) &&\n```\n\nWith `0 9 1 * 1`, a day therefore has to be both the 1st and a Monday. `parseField` turns `*` into the full set of values, so by the time of matching the code can't tell whether a field was `*` or restricted.\n\nThe same mistake is in the dashboard calendar: `scheduleRunsOnDate` in `web/src/views/HomeView.tsx:117-121` also ANDs day-of-month and day-of-week. Fixing only the server would leave the calendar showing the wrong days.\n\n## Fix plan\n1. **`scheduler.ts`:** check whether either raw field starts with `*`. If one does, keep the current AND (the `*` field matches every day, so only the other restricts). Otherwise use OR.\n\n   ```ts\n   const starDay = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n   // in the loop:\n   const domOk = doms.has(cursor.getDate());\n   const dowOk = dows.has(cursor.getDay());\n   const dayOk = starDay ? domOk && dowOk : domOk || dowOk;\n   ```\n\n2. **`HomeView.tsx`:** apply the same rule to the calendar check. The month stays ANDed.\n\n`parseField` and `validateCronExpr` don't need to change.\n\n## Edge cases\n- **`*/n`:** Vixie treats a field starting with `*` as a star, so `*/2 * 1` stays AND, as it behaves today.\n- **Behaviour that will change:** explicit full ranges count as restricted. `0 9 1-31 * 1` now fires only on Mondays, but will fire every day. That is correct Vixie behaviour.\n- **Lists containing `*`:** only the first character counts, so `1,* * 1` becomes OR (every day), while `*,5 * 1` stays AND.\n- **Impossible dates:** `0 9 31 2 1` will now fire on Mondays in February. `0 0 31 2 *` still returns `null`.\n- **Calendar limits:** its matcher already ignores ranges and steps. With `1,15 * 1-5`, it will mark the 1st and 15th but still miss the weekdays. I'd leave that alone as a separate issue.\n\n## Regression test\nAdd it to `tests/core.test.ts`, since `npm test` runs only that file. Use local-time dates:\n\n| Expression | From (10:00) | Expected next run (09:00) | What it checks |\n|---|---|---|---|\n| `0 9 1 * 1` | Tue 2026-12-01 | Mon 2026-12-07 | the weekday alone matches |\n| `0 9 1 * 1` | Mon 2026-12-28 | Fri 2027-01-01 | the day of month alone matches |\n| `0 9 1 * *` | Tue 2026-12-01 | Fri 2027-01-01 | `*` weekday is unchanged |\n| `0 9 * * 1` | Tue 2026-12-01 | Mon 2026-12-07 | `*` day of month is unchanged |\n| `0 9 */2 * 1` | Tue 2026-12-01 | Mon 2026-12-07 | `*/n` still uses AND |\n\nThe first two rows should fail on the current code. The calendar function isn't exported and I saw no test for it, so I'd check it with `npm run typecheck` rather than add test setup.\n\nOne thing to check after the fix: schedules already saved keep their stored `nextRunAt` until they next fire or are edited. An affected schedule could therefore still wait for the old date, so re-save its cron expression after deploying.\n\nI haven't edited any files. Step 2 would be the two code changes and the test.",
+      "thinking": null,
+      "toolCalls": [],
+      "handoffMeta": {
+        "fromHarness": "claude",
+        "toHarness": "agy",
+        "fromModel": "sonnet",
+        "toModel": "pro",
+        "compressor": "deterministic",
+        "rawEstimatedTokens": 1305,
+        "compressedTokens": 1371,
+        "tokensSaved": 0,
+        "packet": "[BRAID CROSS-HARNESS HANDOFF: CLAUDE → AGY]\nContinue seamlessly from the previous agent's verified state. Avoid re-reading files unnecessarily to conserve tokens.\n\n### Goal\nBug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) c\n\n### Recent Context (Distilled)\n- **User**: Bug report: a Braid schedule with the cron expression `0 9 1 * 1` (meant as standard cron: 09:00 on the 1st of every month AND every Monday) only fires when the 1st of a month falls on a Monday. Fix the cron evaluation in this repository so that day-of-month and day-of-week follow standard (Vixie) cron semantics: when both fields are restricted, a day matche\n- **claude** [tools: Bash]: (full text in Last Reply below)\n- **User**: Step 2 of 2: implement the fix from step 1 and add a regression test to the existing test suite. You cannot run commands in this session; just make the edits. Finish with a short summary of what you changed.\n\n### Last Reply from claude (full)\nI traced the cause by reading the code. My attempt to reproduce it by running the code needed approval, so I'm skipping that and writing up the plan now.\n\n## Cause\n`computeNextCronRun` in `server/services/scheduler.ts:79-85` requires every field to match:\n\n```ts\ndoms.has(cursor.getDate()) &&\ndows.has(cursor.getDay()) &&\n```\n\nWith `0 9 1 * 1`, a day therefore has to be both the 1st and a Monday. `parseField` turns `*` into the full set of values, so by the time of matching the code can't tell whether a field was `*` or restricted.\n\nThe same mistake is in the dashboard calendar: `scheduleRunsOnDate` in `web/src/views/HomeView.tsx:117-121` also ANDs day-of-month and day-of-week. Fixing only the server would leave the calendar showing the wrong days.\n\n## Fix plan\n1. **`scheduler.ts`:** check whether either raw field starts with `*`. If one does, keep the current AND (the `*` field matches every day, so only the other restricts). Otherwise use OR.\n\n   ```ts\n   const starDay = parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\");\n   // in the loop:\n   const domOk = doms.has(cursor.getDate());\n   const dowOk = dows.has(cursor.getDay());\n   const dayOk = starDay ? domOk && dowOk : domOk || dowOk;\n   ```\n\n2. **`HomeView.tsx`:** apply the same rule to the calendar check. The month stays ANDed.\n\n`parseField` and `validateCronExpr` don't need to change.\n\n## Edge cases\n- **`*/n`:** Vixie treats a field starting with `*` as a star, so `*/2 * 1` stays AND, as it behaves today.\n- **Behaviour that will change:** explicit full ranges count as restricted. `0 9 1-31 * 1` now fires only on Mondays, but will fire every day. That is correct Vixie behaviour.\n- **Lists containing `*`:** only the first character counts, so `1,* * 1` becomes OR (every day), while `*,5 * 1` stays AND.\n- **Impossible dates:** `0 9 31 2 1` will now fire on Mondays in February. `0 0 31 2 *` still returns `null`.\n- **Calendar limits:** its matcher already ignores ranges and steps. With `1,15 * 1-5`, it will mark the 1st and 15th but still miss the weekdays. I'd leave that alone as a separate issue.\n\n## Regression test\nAdd it to `tests/core.test.ts`, since `npm test` runs only that file. Use local-time dates:\n\n| Expression | From (10:00) | Expected next run (09:00) | What it checks |\n|---|---|---|---|\n| `0 9 1 * 1` | Tue 2026-12-01 | Mon 2026-12-07 | the weekday alone matches |\n| `0 9 1 * 1` | Mon 2026-12-28 | Fri 2027-01-01 | the day of month alone matches |\n| `0 9 1 * *` | Tue 2026-12-01 | Fri 2027-01-01 | `*` weekday is unchanged |\n| `0 9 * * 1` | Tue 2026-12-01 | Mon 2026-12-07 | `*` day of month is unchanged |\n| `0 9 */2 * 1` | Tue 2026-12-01 | Mon 2026-12-07 | `*/n` still uses AND |\n\nThe first two rows should fail on the current code. The calendar function isn't exported and I saw no test for it, so I'd check it with `npm run typecheck` rather than add test setup.\n\nOne thing to check after the fix: schedules already saved keep their stored `nextRunAt` until they next fire or are edited. An affected schedule could therefore still wait for the old date, so re-save its cron expression after deploying.\n\nI haven't edited any files. Step 2 would be the two code changes and the test.",
+        "touchedFiles": []
+      },
+      "inputTokens": 1371,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "costUsd": 0,
+      "durationMs": 0,
+      "status": "done",
+      "createdAt": 1797207692711
+    },
+    {
+      "id": "msg_2d50233e4805f7e7",
+      "threadId": "thr_7a90a1efa3fd74ed",
+      "role": "assistant",
+      "harness": "agy",
+      "model": "pro",
+      "content": "Implemented Vixie cron day-of-month / day-of-week semantics and added a regression test:\n\n- [scheduler.ts](file://<scratch>/runs/t1-braid-code/server/services/scheduler.ts#L71-L95): Updated `computeNextCronRun` so day matching uses `domOk && dowOk` when either raw field starts with `*` (`parts[2].startsWith(\"*\") || parts[4].startsWith(\"*\")`), and `domOk || dowOk` when both are restricted.\n- [HomeView.tsx](file://<scratch>/runs/t1-braid-code/web/src/views/HomeView.tsx#L117-L121): Applied the same `starDay` AND/OR rule in `scheduleRunsOnDate` so the dashboard calendar highlights matching days consistently while keeping the month ANDed.\n- [core.test.ts](file://<scratch>/runs/t1-braid-code/tests/core.test.ts#L175-L191): Added a regression test covering `0 9 1 * 1` (weekday match and day-of-month match), `0 9 1 * *`, `0 9 * * 1`, and `0 9 */2 * 1` (`*/n` retains AND semantics).\n\n*(Commands were not run in this session; run `npm test` and `npm run typecheck` to verify.)*",
+      "thinking": null,
+      "toolCalls": [
+        {
+          "id": "agy_step_2",
+          "name": "read_file",
+          "input": {
+            "EndLine": 120,
+            "Path": "<scratch>/runs/t1-braid-code/server/services/scheduler.ts",
+            "StartLine": 50
+          },
+          "status": "done",
+          "durationMs": 1293,
+          "isError": false
+        },
+        {
+          "id": "agy_step_3",
+          "name": "read_file",
+          "input": {
+            "EndLine": 140,
+            "Path": "<scratch>/runs/t1-braid-code/web/src/views/HomeView.tsx",
+            "StartLine": 90
+          },
+          "status": "done",
+          "durationMs": 833,
+          "isError": false
+        },
+        {
+          "id": "agy_step_4",
+          "name": "read_file",
+          "input": {
+            "EndLine": 250,
+            "Path": "<scratch>/runs/t1-braid-code/tests/core.test.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 550,
+          "isError": false
+        },
+        {
+          "id": "agy_step_6",
+          "name": "read_file",
+          "input": {
+            "EndLine": 50,
+            "Path": "<scratch>/runs/t1-braid-code/server/services/scheduler.ts",
+            "StartLine": 1
+          },
+          "status": "done",
+          "durationMs": 528,
+          "isError": false
+        },
+        {
+          "id": "agy_step_8",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/runs/t1-braid-code/server/services/scheduler.ts"
+          },
+          "status": "done",
+          "durationMs": 5324,
+          "isError": false
+        },
+        {
+          "id": "agy_step_9",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/runs/t1-braid-code/web/src/views/HomeView.tsx"
+          },
+          "status": "done",
+          "durationMs": 4351,
+          "isError": false
+        },
+        {
+          "id": "agy_step_10",
+          "name": "edit_file",
+          "input": {
+            "Path": "<scratch>/runs/t1-braid-code/tests/core.test.ts"
+          },
+          "status": "done",
+          "durationMs": 591,
+          "isError": false
+        }
+      ],
+      "handoffMeta": null,
+      "inputTokens": 23061,
+      "outputTokens": 5610,
+      "cacheReadTokens": 50327,
+      "costUsd": 0.058983,
+      "durationMs": 46152,
+      "status": "done",
+      "createdAt": 1797207692711
+    }
+  ],
+  "project": {
+    "id": "proj_edabbdd888fc6a3b",
+    "name": "t1-braid-code",
+    "path": "<scratch>/runs/t1-braid-code",
+    "description": "",
+    "defaultHarness": "claude",
+    "dailyBudgetUsd": 10,
+    "roleCount": 4,
+    "pipelineCount": 0,
+    "createdAt": 1797207656553,
+    "updatedAt": 1797207656553
+  },
+  "parentThread": null,
+  "subSessions": [],
+  "running": false
+}

@@ -1,0 +1,18 @@
+== hidden acceptance test: t2-cron-macros.accept.test.ts
+✔ T2: macros validate (0.550458ms)
+✔ T2: macros compute the same next run as their 5-field form (4.765084ms)
+✔ T2: plain 5-field expressions still work (0.067084ms)
+ℹ pass 3
+ℹ fail 0
+== tests/pbt.test.ts (existing property tests)
+ℹ pass 5
+ℹ fail 0
+== tests/core.test.ts cron + any test the agent added (name filter: cron|Cron|macro|DOM|day-of)
+✔ Cron parser validates expressions and computes accurate next execution times (0.716292ms)
+✔ Cron macros behave exactly like their 5-field equivalents (352.663083ms)
+✔ Unsupported @ expressions stay invalid (0.151208ms)
+✔ Schedules API accepts cron macros on create and update and rejects @reboot (42.353833ms)
+ℹ pass 4
+ℹ fail 0
+== typecheck (hidden test removed)
+tsc exit: 0

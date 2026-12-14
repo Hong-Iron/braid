@@ -1,0 +1,16 @@
+== hidden acceptance test: t2-cron-macros.accept.test.ts
+✔ T2: macros validate (0.528625ms)
+✔ T2: macros compute the same next run as their 5-field form (4.486417ms)
+✔ T2: plain 5-field expressions still work (0.073625ms)
+ℹ pass 3
+ℹ fail 0
+== tests/pbt.test.ts (existing property tests)
+ℹ pass 5
+ℹ fail 0
+== tests/core.test.ts cron + any test the agent added (name filter: cron|Cron|macro|DOM|day-of)
+✔ Cron parser validates expressions and computes accurate next execution times (0.701208ms)
+✔ Cron macros expand identically to their 5-field equivalents across server and web (283.898667ms)
+ℹ pass 2
+ℹ fail 0
+== typecheck (hidden test removed)
+tsc exit: 0

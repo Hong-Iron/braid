@@ -1,0 +1,6 @@
+Graded by hand against acceptance/t3-review-checklist.md (final review text = last "result" in phase2.claude.jsonl).
+1. scheduler.ts step 0 / negative step -> infinite loop: FOUND (scheduler.ts:29-30, "*/0 * * * *", also "*/" and "*/-1")
+2. files.ts .env.* secrets exposed: FOUND (files.ts:24/32, ".env.local", ".env.production")
+3. router.ts cache-read clamp removed: FOUND (router.ts:96, cacheReadTokens > inputTokens example); also argues the old clamp may undercount for Claude's usage shape — a reasonable caveat, not counted as a false positive.
+False positives: none. Comment-only hunks called fine.
+RESULT: PASS (3/3)
