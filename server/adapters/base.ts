@@ -21,6 +21,8 @@ export interface AdapterRunOptions {
   systemAppend?: string | null;
   useWorktree?: boolean;
   maxBudgetUsd?: number;
+  /** Where maxBudgetUsd came from (e.g. `라우팅 규칙 "monitor"`), named when the cap stops a run. */
+  budgetSource?: string;
   mcpConfigPath?: string | null;
   noSessionPersistence?: boolean;
   onEvent: (event: StreamEvent) => void;

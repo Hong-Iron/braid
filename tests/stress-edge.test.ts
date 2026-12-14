@@ -1541,7 +1541,7 @@ echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_c
       maxBudgetUsd: 0.1,
       onEvent: () => {},
     } as Parameters<InstanceType<typeof ClaudeAdapter>["run"]>[0]);
-    assert.match(res.error ?? "", /비용 상한\(\$0\.1\)/);
+    assert.match(res.error ?? "", /비용 상한\(\$0\.1, --max-budget-usd\)/);
   } finally {
     process.env.PATH = oldPath;
     fs.rmSync(dir, { recursive: true, force: true });

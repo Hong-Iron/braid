@@ -107,6 +107,100 @@ test("SmartRouter classifies purposes and computes $0 local Hermes savings vs Cl
   }
 });
 
+test("Classifier: bug reports about schedules/cron are code, conditional alerts stay monitor", async () => {
+  // The benchmark T1 prompt (step 1 of 2) that default routing once sent to the $0.10 monitor rule.
+  const t1 = fs.readFileSync(path.join(import.meta.dirname, "../docs/benchmark-runs/prompts/t1.phase1.txt"), "utf8");
+  assert.equal(classifyPromptPurpose(t1).purpose, "code");
+  // No "fix" verb, but it describes broken behaviour of a schedule: still a code change.
+  assert.equal(classifyPromptPurpose("The daily backup cron job never fires on Sundays. Schedule is `0 2 * * 0`.").purpose, "code");
+  assert.equal(classifyPromptPurpose("The nightly schedule only runs on the 1st even though the cron says every Monday").purpose, "code");
+  assert.equal(classifyPromptPurpose("The hourly status check is broken after the upgrade").purpose, "code");
+  assert.equal(classifyPromptPurpose("매일 실행되는 스케줄이 월요일에 실행되지 않아").purpose, "code");
+  assert.equal(classifyPromptPurpose("매주 도는 cron 스케줄 버그 좀 봐줘").purpose, "code");
+  // Periodic jobs that only mention a failure as a condition are still monitoring.
+  assert.equal(classifyPromptPurpose("Every morning check the backup job and alert me if it doesn't run").purpose, "monitor");
+  assert.equal(classifyPromptPurpose("Monitor the API hourly and notify me when the health check fails to respond").purpose, "monitor");
+  assert.equal(classifyPromptPurpose("매일 정기 헬스체크 모니터링").purpose, "monitor");
+});
+
+test("Budget caps: an explicitly chosen engine does not inherit a cap set for another engine", async () => {
+  const dir = makeTempDir();
+  try {
+    const db = new OrchestratorDB(dir);
+    // Every engine counts as installed so no fallback changes the harness under test.
+    const adapters = { isInstalled: async () => true } as unknown as AdapterRegistry;
+    const router = new SmartRouter(db, adapters);
+    const monitor = db.listRoutingRules().find((r) => r.purpose === "monitor")!;
+    db.upsertRoutingRule({ ...monitor, primaryHarness: "hermes", maxBudgetUsd: 0.1 });
+    const prompt = "Run the health check every hour";
+
+    // Auto routing: the rule's own engine, the rule's cap, named by its source.
+    const auto = await router.resolveRoute({ prompt, explicitHarness: "auto" });
+    assert.equal(auto.purpose, "monitor");
+    assert.equal(auto.harness, "hermes");
+    assert.equal(auto.maxBudgetUsd, 0.1);
+    assert.equal(auto.budgetSource, '라우팅 규칙 "monitor"');
+
+    // The user picked Claude: the Hermes-sized $0.10 cap does not follow (benchmark T1).
+    const claude = await router.resolveRoute({ prompt, explicitHarness: "claude" });
+    assert.equal(claude.harness, "claude");
+    assert.equal(claude.maxBudgetUsd, 0);
+    assert.equal(claude.budgetSource, undefined);
+
+    // The explicit engine is the rule's own engine: the cap was set for it and stays.
+    const sameEngine = await router.resolveRoute({ prompt, explicitHarness: "hermes" });
+    assert.equal(sameEngine.maxBudgetUsd, 0.1);
+
+    // A cap on a role the user picked stays even on another engine: they chose its settings.
+    const proj = db.listProjects()[0]!;
+    const role = db.createProjectRole({
+      projectId: proj.id,
+      name: "야간 점검",
+      purpose: "monitor",
+      harness: "hermes",
+      model: "qwen4-35b",
+      maxBudgetUsd: 0.25,
+    });
+    const pinned = await router.resolveRoute({ prompt, roleId: role.id, explicitHarness: "claude" });
+    assert.equal(pinned.maxBudgetUsd, 0.25);
+    assert.equal(pinned.budgetSource, '프로젝트 역할 "야간 점검"');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("A Claude run stopped by --max-budget-usd names the cap and the rule that set it", async () => {
+  const { ClaudeAdapter, budgetStopMessage } = await import("../server/adapters/claude.js");
+  const dir = makeTempDir();
+  fs.writeFileSync(
+    path.join(dir, "claude"),
+    `#!/bin/sh
+echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":0.1155587,"session_id":"s1"}'
+`,
+    { mode: 0o755 }
+  );
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`;
+  try {
+    const res = await new ClaudeAdapter().run({
+      prompt: "fix it",
+      cwd: dir,
+      maxBudgetUsd: 0.1,
+      budgetSource: '라우팅 규칙 "monitor"',
+      onEvent: () => {},
+    } as Parameters<InstanceType<typeof ClaudeAdapter>["run"]>[0]);
+    const err = res.error ?? "";
+    assert.doesNotMatch(err, /Claude execution error/);
+    assert.match(err, /라우팅 규칙 "monitor"의 1회 비용 상한\(\$0\.1, --max-budget-usd\)/);
+    assert.match(err, /사용: \$0\.1156/);
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // Without a known cap or source the message still says it was the budget cap.
+  assert.match(budgetStopMessage(undefined, undefined, null), /비용 상한\(설정된 값, --max-budget-usd\)/);
+});
+
 test("HandoffService compresses prior thread context into a compact structured packet", async () => {
   const dir = makeTempDir();
   try {

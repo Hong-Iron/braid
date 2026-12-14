@@ -487,6 +487,7 @@ export class ExecutionRunner {
       purpose: route.purpose,
       permissionMode: params.permissionMode ?? thread.permissionMode,
       maxBudgetUsd: route.maxBudgetUsd,
+      budgetSource: route.budgetSource,
       systemAppend,
       useWorktree: thread.useWorktree && !thread.worktreePath,
       routeReason: route.reason,
@@ -523,6 +524,7 @@ export class ExecutionRunner {
     purpose: TaskPurpose;
     permissionMode: PermissionMode;
     maxBudgetUsd: number;
+    budgetSource?: string;
     systemAppend: string | null;
     useWorktree: boolean;
     taskId?: string | null;
@@ -632,6 +634,7 @@ export class ExecutionRunner {
         systemAppend: withHeadlessNote(opts.systemAppend, opts.permissionMode),
         useWorktree: false, // handled explicitly above for unified diff visibility
         maxBudgetUsd: opts.maxBudgetUsd,
+        budgetSource: opts.budgetSource,
         mcpConfigPath,
         signal: controller.signal,
         onEvent: (ev) => {
@@ -1100,6 +1103,7 @@ export class ExecutionRunner {
         purpose: stage.purpose,
         permissionMode,
         maxBudgetUsd: route.maxBudgetUsd,
+        budgetSource: route.budgetSource,
         systemAppend: handoffSystemAppend,
         useWorktree: false,
         taskId: params.taskId,
@@ -1375,6 +1379,7 @@ export class ExecutionRunner {
           permissionMode: "plan",
           nativeSessionId,
           maxBudgetUsd: 0.1,
+          budgetSource: `예약 작업 "${sch.name}"(저토큰 핑 고정 상한)`,
           noSessionPersistence: sch.minimalTokenMode && !nativeSessionId,
           onEvent: () => {},
         });
