@@ -134,7 +134,7 @@ braid --version
 ### Requirements
 
 - One or more supported CLIs installed locally: `claude`, `hermes`, `agy`, `codex` (Braid detects installed harnesses and falls back gracefully).
-- Release builds exist for macOS on Apple Silicon, Linux x64, Linux arm64 (from the release after v0.4.0) and Windows x64. On Intel Macs, run from source.
+- Release builds exist for macOS on Apple Silicon, Linux x64, Linux arm64 (from v0.5.0) and Windows x64. On Intel Macs, run from source.
 - Linux: the `braid` binary needs `libatomic1`, which minimal images (Docker, cloud VMs) may lack: `sudo apt-get install libatomic1`.
 - From source only: **Node.js 22.13+** (uses the built-in `node:sqlite` module without flags).
 
