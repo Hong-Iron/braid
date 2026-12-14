@@ -1383,3 +1383,51 @@ echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_c
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("STRESS 17: when headless AGY stops at a denied tool, Braid continues the same conversation once and gets the answer", async () => {
+  const { AgyAdapter } = await import("../server/adapters/agy.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "braid-agy-cont-"));
+  const calls = path.join(dir, "calls.log");
+  // First call: reads a file, then is denied `git show` and ends silently (as real agy does).
+  // Second call must resume conversation c-123 and then answers.
+  fs.writeFileSync(
+    path.join(dir, "agy"),
+    `#!/bin/sh
+echo "$*" >> "${calls}"
+case "$*" in
+  *"--conversation c-123"*)
+    echo '{"event":"step_update","step_update":{"conversation_id":"c-123","step_index":1,"step_type":"agent_response","text_delta":"Review: 3 bugs found."}}'
+    echo '{"event":"result","result":{"conversation_id":"c-123","status":"SUCCESS","response":"","usage":{"input_tokens":5,"output_tokens":7}}}'
+    ;;
+  *)
+    echo '{"event":"init","conversation_id":"c-123","init":{"model":"pro"}}'
+    echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"a.ts"}}}}'
+    echo '{"event":"step_update","step_update":{"step_index":2,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"git show HEAD"},"error":{"message":"user denied permission"}}}}'
+    echo '{"event":"result","result":{"conversation_id":"c-123","status":"SUCCESS","response":"","usage":{"input_tokens":10,"output_tokens":2},"denied_actions":[{"action":"command","display_name":"Bash"}]}}'
+    ;;
+esac
+`,
+    { mode: 0o755 }
+  );
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`;
+  try {
+    const res = await new AgyAdapter().run({
+      prompt: "review HEAD",
+      permissionMode: "acceptEdits",
+      cwd: dir,
+      onEvent: () => {},
+    } as Parameters<InstanceType<typeof AgyAdapter>["run"]>[0]);
+    assert.equal(res.error, undefined);
+    assert.match(res.text, /Review: 3 bugs found\./);
+    assert.match(res.text, /Bash/, "the reply says a command was denied and the turn was continued");
+    assert.equal(res.inputTokens, 15, "usage from both calls is counted");
+    const lines = fs.readFileSync(calls, "utf8").trim().split("\n");
+    assert.equal(lines.length, 2, "exactly one follow-up");
+    assert.match(lines[1], /--conversation c-123/);
+    assert.match(lines[1], /Do not try to run commands/);
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
