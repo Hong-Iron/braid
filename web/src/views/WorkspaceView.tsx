@@ -788,6 +788,38 @@ export function WorkspaceView({
     }
   };
 
+  // A usage-limit note's button: hand the thread over and re-run its last request there.
+  const handleContinueOn = async (target: HarnessId) => {
+    if (!thread || isRunning || handoffLoading) return;
+    setHandoffLoading(true);
+    setIsRunning(true);
+    try {
+      await api(`/api/threads/${thread.id}/continue`, {
+        method: "POST",
+        body: JSON.stringify({
+          targetHarness: target,
+          useHermesCompressor: settings.autoCompressHandoffWithHermes,
+        }),
+      });
+      setHarnessChoice(target);
+      setModelChoice("");
+    } catch {
+      setIsRunning(false);
+    } finally {
+      setHandoffLoading(false);
+    }
+  };
+
+  // Only the newest limit note offers buttons; older ones are history. A later reply also retires it.
+  const latestLimitNoteId = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === "system" && m.notice?.kind === "usage_limit") return m.id;
+      if (m.role === "assistant" && m.status === "done") return null;
+    }
+    return null;
+  })();
+
   const handleSaveGoal = async () => {
     if (!thread) return;
     const updated = await api<UnifiedThread>(`/api/threads/${thread.id}`, {
@@ -1339,9 +1371,39 @@ export function WorkspaceView({
               }
 
               if (msg.role === "system") {
+                const notice = msg.notice?.kind === "usage_limit" ? msg.notice : null;
+                const offerTargets =
+                  notice && !notice.autoSwitchedTo && msg.id === latestLimitNoteId
+                    ? notice.targets
+                    : [];
                 return (
                   <div key={msg.id} className="surface-card px-4 py-3 text-[13px] text-ink-2">
                     <MarkdownView content={msg.content} />
+                    {offerTargets.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {offerTargets.map((h) => {
+                          const m = HARNESS_META[h];
+                          return (
+                            <button
+                              key={h}
+                              disabled={isRunning || handoffLoading}
+                              onClick={() => void handleContinueOn(h)}
+                              className="inline-flex h-7.5 items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 text-[12px] text-ink transition-colors duration-150 hover:border-line-strong disabled:opacity-50"
+                              title={tr(
+                                `Hand this thread's context to ${m.label} and re-run the last request`,
+                                `이 스레드의 문맥을 ${m.label}로 넘기고 마지막 요청을 다시 실행`
+                              )}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: m.dotColor }}
+                              />
+                              {tr(`Continue on ${m.label}`, `${m.label}로 이어서`)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               }
