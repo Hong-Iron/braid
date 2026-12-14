@@ -1151,7 +1151,8 @@ test("STRESS 12: Update check compares semver correctly, reports newer releases,
     fc.property(fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), fc.nat(50), (a, b, c, d, e, f) => {
       const x = `${a}.${b}.${c}`;
       const y = `${d}.${e}.${f}`;
-      assert.equal(Math.sign(compareVersions(x, y)), -Math.sign(compareVersions(y, x)));
+      // `+ 0` turns -0 into 0: equal versions give 0 and -0, which strict equal tells apart.
+      assert.equal(Math.sign(compareVersions(x, y)), -Math.sign(compareVersions(y, x)) + 0);
     }),
     { numRuns: 500 }
   );
