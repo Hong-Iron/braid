@@ -53,7 +53,7 @@ trap 'rm -rf "$tmp"' EXIT
 download() {
   echo "Downloading $1 ($VERSION)..."
   if ! curl -fSL --progress-bar -o "$tmp/$1" "$base/$1"; then
-    # Linux arm64 builds start with the release after v0.4.0.
+    # Linux arm64 builds start with v0.5.0.
     [ "$os-$arch" = "linux-arm64" ] && fail "no $1 in $VERSION: this release has no Linux ARM build. $from_source"
     fail "no $1 in $VERSION"
   fi
